@@ -5,9 +5,15 @@ BaseHTTPRequestHandler). O rewrite de `vercel.json` manda /api/* para esta
 funcao e repassa o caminho original em `__p`, porque o roteador do painel
 trabalha com o caminho real (`/api/auth/login`, `/api/app/campanhas`, ...).
 
-Como /tmp e o unico diretorio gravavel, o banco e os uploads vivem la: a
-demonstracao comeca vazia e os dados duram enquanto a instancia estiver quente.
-Para dados permanentes, suba `server.py` numa maquina com disco.
+Como /tmp e o unico diretorio gravavel, cada instancia tem seu proprio banco.
+Duas providencias deixam isso transparente para quem usa:
+
+1. o token de sessao e assinado (HMAC) e vale em qualquer instancia;
+2. a primeira requisicao de uma instancia nova popula o banco com a conta e os
+   dados de demonstracao (`seed.py`), em vez de aparecer vazio.
+
+Para dados permanentes, suba `server.py` numa maquina com disco e aponte o
+rewrite de /api para ela.
 """
 from __future__ import annotations
 
@@ -26,19 +32,29 @@ from app import core  # noqa: E402
 import server as _server  # noqa: E402
 
 
+def _seed() -> None:
+    """Conta + dados de demonstracao numa instancia recem-criada."""
+    try:
+        import seed
+
+        seed.main()
+    except Exception:
+        try:
+            with core.tx():
+                core.ex(
+                    "INSERT INTO users(email,name,pass,created_at) VALUES(?,?,?,?)",
+                    ("demo@vocalis.app", "Equipe Vocalis Call", core.hash_password("demo123"), core.now_iso()),
+                )
+        except Exception:
+            pass
+
+
 def _bootstrap() -> None:
     _server.load_modules()
     core.init_db()
-    if core.q1("SELECT id FROM users WHERE lower(email)=?", ("demo@vocalis.app",)):
+    if core.q1("SELECT id FROM users LIMIT 1"):
         return
-    try:
-        with core.tx():
-            core.ex(
-                "INSERT INTO users(email,name,pass,created_at) VALUES(?,?,?,?)",
-                ("demo@vocalis.app", "Equipe Vocalis Call", core.hash_password("demo123"), core.now_iso()),
-            )
-    except Exception:
-        pass
+    _seed()
 
 
 _bootstrap()

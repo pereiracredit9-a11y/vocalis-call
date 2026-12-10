@@ -21,6 +21,7 @@ Contrato de um handler:
 from __future__ import annotations
 
 import datetime as _dt
+import base64
 import hashlib
 import hmac
 import json
@@ -378,11 +379,26 @@ _DUMMY = hash_password("dummy-password-constant-time")
 
 
 def create_session(user_id: int) -> str:
-    token = secrets.token_urlsafe(32)
+    """Token assinado (HMAC) + linha em `sessions`.
+
+    A assinatura e o que mantem a sessao valida quando o banco e recriado
+    (no Vercel cada instancia tem seu proprio /tmp). A linha continua sendo
+    gravada para o logout e a listagem local funcionarem como antes.
+    """
+    row = q1("SELECT email, name FROM users WHERE id=?", (user_id,)) or {}
     now = _dt.datetime.now(_dt.timezone.utc)
+    expires = now + _dt.timedelta(days=30)
+    token = _sign_token(
+        {
+            "u": int(user_id),
+            "e": row.get("email") or "",
+            "n": row.get("name") or "",
+            "x": int(expires.timestamp()),
+        }
+    )
     ex(
-        "INSERT INTO sessions(token,user_id,created_at,expires_at) VALUES(?,?,?,?)",
-        (token, user_id, now.isoformat(), (now + _dt.timedelta(days=30)).isoformat()),
+        "INSERT OR REPLACE INTO sessions(token,user_id,created_at,expires_at) VALUES(?,?,?,?)",
+        (token, user_id, now.isoformat(), expires.isoformat()),
     )
     return token
 
@@ -390,11 +406,61 @@ def create_session(user_id: int) -> str:
 def user_from_token(token: str) -> dict | None:
     if not token:
         return None
-    row = q1(
-        "SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires_at>?",
-        (token, _dt.datetime.now(_dt.timezone.utc).isoformat()),
+    payload = _check_token(token)
+    if not payload:
+        return None
+    user_id = int(payload.get("u") or 0)
+    if not user_id:
+        return None
+    row = q1("SELECT * FROM users WHERE id=?", (user_id,))
+    if row:
+        return row
+    email = str(payload.get("e") or "").strip().lower()
+    if not email:
+        return None
+    # banco recriado (outra instancia): devolve a conta a partir do que o token carrega
+    row = q1("SELECT * FROM users WHERE lower(email)=?", (email,))
+    if row:
+        return row
+    try:
+        with tx():
+            ex(
+                "INSERT OR IGNORE INTO users(id,email,name,pass,created_at) VALUES(?,?,?,?,?)",
+                (user_id, email, str(payload.get("n") or ""), hash_password(secrets.token_urlsafe(16)), now_iso()),
+            )
+    except Exception:
+        pass
+    return q1("SELECT * FROM users WHERE lower(email)=?", (email,)) or q1(
+        "SELECT * FROM users WHERE id=?", (user_id,)
     )
-    return row
+
+
+_SESSION_SECRET = os.environ.get("LIGZAP_SECRET") or "vocalis-call-sessao-v1"
+
+
+def _sign_token(payload: dict) -> str:
+    raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    body = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    mac = hmac.new(_SESSION_SECRET.encode("utf-8"), body.encode("ascii"), hashlib.sha256).hexdigest()
+    return body + "." + mac
+
+
+def _check_token(token: str) -> dict | None:
+    try:
+        body, mac = token.rsplit(".", 1)
+    except ValueError:
+        return None
+    expected = hmac.new(_SESSION_SECRET.encode("utf-8"), body.encode("ascii"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(mac, expected):
+        return None
+    try:
+        pad = "=" * (-len(body) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(body + pad).decode("utf-8"))
+    except Exception:
+        return None
+    if int(payload.get("x") or 0) < int(time.time()):
+        return None
+    return payload
 
 
 # ---------------------------------------------------------------------------
