@@ -629,14 +629,11 @@
       h("div", { class: "wiz-inline" }, audioSelect, btnListen),
       audioHint));
 
-    if (!cache.audios.length) {
-      api("GET", "/api/app/audios").then((data) => {
-        cache.audios = (data && data.audios) || [];
-        fillAudios();
-      }).catch(() => fillAudios());
-    } else {
+    // sempre busca: audios gravados no painel precisam aparecer aqui na hora
+    api("GET", "/api/app/audios").then((data) => {
+      cache.audios = (data && data.audios) || [];
       fillAudios();
-    }
+    }).catch(() => fillAudios());
 
     const ringSelect = h("select", { class: "select-sm" });
     for (const value of [15, 20, 25, 30, 40, 60, 90]) {
@@ -1155,16 +1152,13 @@
   async function loadDialAssets() {
     const D = refs.dial;
     if (!D || !snap || !snap.auth) return;
-    if (cache.audios.length) {
-      fillDialAudios();
-      return;
-    }
     try {
       const audios = await api("GET", "/api/app/audios");
       cache.audios = (audios && audios.audios) || [];
       fillDialAudios();
     } catch (err) {
       D.status.textContent = err.message || "Não foi possível carregar os áudios.";
+      fillDialAudios();
     }
   }
 
