@@ -76,7 +76,10 @@
     speaker: '<path d="M4 9.5h3L12 6v12L7 14.5H4a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Zm12-1.2a5 5 0 0 1 0 7.4M18.5 5.8a8.5 8.5 0 0 1 0 12.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
     copy: '<rect x="9" y="9" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15 6V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
     x: '<path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
-    gear: '<path d="M4 7h8M16 7h4M4 12h3M11 12h9M4 17h9M17 17h3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="14" cy="7" r="2.1" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="12" r="2.1" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="15" cy="17" r="2.1" fill="none" stroke="currentColor" stroke-width="2"/>'
+    gear: '<path d="M4 7h8M16 7h4M4 12h3M11 12h9M4 17h9M17 17h3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="14" cy="7" r="2.1" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="12" r="2.1" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="15" cy="17" r="2.1" fill="none" stroke="currentColor" stroke-width="2"/>',
+    reply: '<path d="M20 11.5a8.5 8.5 0 0 1-12.7 7.4L3.6 20.4l1.6-3.8A8.5 8.5 0 1 1 20 11.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8.5 10.6h6M8.5 14h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+    check: '<path d="m5 12.5 4.6 4.5L19 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+    upload: '<path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'
   };
 
   const app = document.getElementById("app");
@@ -91,6 +94,7 @@
   let logKey = "";
   let dial = { kind: "audio", audioId: "", ring: 25 };
   let cache = { audios: [], lists: [], numbers: [], preview: null, campaigns: [], recent: [] };
+  let reply = { config: {}, log: [], document: null, audios: [] };
   let previewAudio = null;
 
   const LS_SETUP = "vocalis.setupDone";
@@ -238,6 +242,7 @@
       { id: "home", label: "Início", icon: "home" },
       { id: "dial", label: "Discar", icon: "dial" },
       { id: "campaigns", label: "Campanhas", icon: "mega" },
+      { id: "reply", label: "Responder", icon: "reply" },
       { id: "history", label: "Histórico", icon: "clock" }
     ];
     const buttons = {};
@@ -260,6 +265,7 @@
     for (const [id, view] of Object.entries(views)) view.hidden = id !== name;
     for (const [id, btn] of Object.entries(refs.buttons || {})) btn.classList.toggle("on", id === name);
     if (name === "campaigns") loadCampaigns();
+    if (name === "reply") loadReply();
     if (name === "history") loadHistory();
     if (name === "dial") loadDialAssets();
     refs.stage.scrollTop = 0;
@@ -271,6 +277,7 @@
     viewHome();
     viewDial();
     viewCampaigns();
+    viewReply();
     viewHistory();
     if (refs.nav) refs.nav.hidden = false;
     showTab(tab === "home" ? "home" : tab);
@@ -1477,6 +1484,218 @@
       H.status.textContent = "";
     } catch (err) {
       H.status.textContent = err.message || "Não foi possível carregar o histórico.";
+    }
+  }
+
+  /* ---------------------------------------------------------------- *
+   * responder quem ligou
+   * ---------------------------------------------------------------- */
+
+  function viewReply() {
+    const view = h("section", { class: "view", id: "view-reply", hidden: true });
+
+    const statusPill = pill("Desligada", "muted");
+    const toggle = h("input", { type: "checkbox", class: "switch-input" });
+    const textArea = h("textarea", {
+      class: "reply-text",
+      rows: "3",
+      placeholder: "Oi {nome}! Vi que você me chamou. Segue o áudio e a proposta."
+    });
+    const audioSelect = h("select");
+    const delayInput = h("input", { type: "number", min: "0", max: "120", inputmode: "numeric" });
+    const repeatInput = h("input", { type: "number", min: "0", max: "720", inputmode: "numeric" });
+    const onlyCalled = h("input", { type: "checkbox" });
+    const fileInput = h("input", { type: "file", accept: ".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png", hidden: true });
+    const docName = h("span", { class: "micro", text: "Nenhum PDF anexado" });
+    const docBtn = h("button", { class: "btn ghost sm", type: "button" }, icon("upload", 13), h("span", { text: "PDF" }));
+    const docClear = h("button", { class: "btn ghost sm", type: "button", hidden: true }, icon("x", 13), h("span", { text: "Tirar" }));
+    const saveBtn = h("button", { class: "btn primary block", type: "button" }, icon("check", 15), h("span", { text: "Salvar resposta" }));
+    const logList = h("div", { class: "reply-log" });
+    const status = h("p", { class: "micro", text: "" });
+
+    view.append(
+      h("div", { class: "section-head" },
+        h("div", null,
+          h("h2", null, "Responder quem ligou"),
+          h("p", { class: "micro", text: "Quem você chamou e voltar a falar recebe mensagem, áudio e PDF." })),
+        statusPill),
+
+      h("div", { class: "card stack" },
+        h("div", { class: "row-between" },
+          h("div", null,
+            h("strong", { text: "Resposta automática" }),
+            h("p", { class: "micro", text: "Sai pelo WhatsApp Web deste navegador." })),
+          h("label", { class: "switch" }, toggle, h("i"))),
+
+        h("label", { class: "field" }, h("span", { text: "Mensagem" }), textArea),
+        h("label", { class: "field" }, h("span", { text: "Áudio" }), audioSelect),
+
+        h("div", { class: "reply-doc" }, docName, docBtn, docClear),
+
+        h("div", { class: "reply-row" },
+          h("label", { class: "field" }, h("span", { text: "Atraso (s)" }), delayInput),
+          h("label", { class: "field" }, h("span", { text: "Não repetir (h)" }), repeatInput)),
+
+        h("label", { class: "reply-check" }, onlyCalled, h("span", { text: "Só quem eu liguei e mandou mensagem" })),
+
+        saveBtn, fileInput, status),
+
+      h("div", { class: "card stack" },
+        h("div", { class: "row-between" },
+          h("strong", { text: "Últimas respostas" }),
+          h("button", { class: "btn ghost sm", type: "button", title: "Atualizar", onClick: () => loadReply() }, icon("refresh", 13))),
+        logList));
+
+    refs.stage.append(view);
+    views.reply = view;
+
+    refs.reply = {
+      statusPill, toggle, textArea, audioSelect, delayInput, repeatInput,
+      onlyCalled, fileInput, docName, docBtn, docClear, saveBtn, logList, status
+    };
+
+    toggle.addEventListener("change", () => {
+      statusPill.textContent = toggle.checked ? "Ativa" : "Desligada";
+      statusPill.className = "pill " + (toggle.checked ? "ok" : "muted");
+      status.textContent = toggle.checked === !!reply.config.enabled ? "" : "Toque em salvar para aplicar.";
+    });
+    docBtn.addEventListener("click", () => fileInput.click());
+    docClear.addEventListener("click", () => {
+      reply.document = null;
+      saveReply();
+    });
+    fileInput.addEventListener("change", () => uploadReplyDocument());
+    saveBtn.addEventListener("click", () => saveReply());
+  }
+
+  function paintReply() {
+    const R = refs.reply;
+    if (!R) return;
+    const cfg = reply.config || {};
+    R.toggle.checked = !!cfg.enabled;
+    R.statusPill.textContent = cfg.enabled ? "Ativa" : "Desligada";
+    R.statusPill.className = "pill " + (cfg.enabled ? "ok" : "muted");
+    if (document.activeElement !== R.textArea) R.textArea.value = cfg.text || "";
+    R.delayInput.value = String(cfg.delay_seconds == null ? 15 : cfg.delay_seconds);
+    R.repeatInput.value = String(cfg.repeat_hours == null ? 24 : cfg.repeat_hours);
+    R.onlyCalled.checked = cfg.only_called !== false;
+
+    R.audioSelect.replaceChildren(h("option", { value: "", text: "Sem áudio" }));
+    for (const audio of reply.audios) {
+      R.audioSelect.append(h("option", { value: String(audio.id), text: audio.name || "Áudio " + audio.id }));
+    }
+    R.audioSelect.value = cfg.audio_id ? String(cfg.audio_id) : "";
+
+    const doc = reply.document;
+    R.docName.textContent = doc
+      ? (doc.name || "Documento") + " · " + Math.max(1, Math.round(Number(doc.size_bytes || 0) / 1024)) + " KB"
+      : "Nenhum PDF anexado";
+    R.docClear.hidden = !doc;
+    R.docBtn.querySelector("span").textContent = doc ? "Trocar" : "PDF";
+
+    paintReplyLog();
+  }
+
+  function paintReplyLog() {
+    const R = refs.reply;
+    if (!R) return;
+    const rows = reply.log || [];
+    R.logList.replaceChildren();
+    if (!rows.length) {
+      R.logList.append(h("p", { class: "micro", text: "Nenhuma resposta ainda. Quando um contato que você chamou escrever, o envio aparece aqui." }));
+      return;
+    }
+    for (const row of rows.slice(0, 8)) {
+      const kind = row.status === "failed" ? "bad" : row.status === "pending" ? "warn" : "ok";
+      const when = row.sent_at ? fmtAgo(new Date(row.sent_at).getTime()) : "";
+      R.logList.append(h("div", { class: "item" },
+        h("div", { class: "who" },
+          h("span", { class: "avatar", text: initials(row.contact_name, row.phone) }),
+          h("b", { text: row.contact_name || fmtPhone(row.phone) })),
+        h("div", { class: "row" },
+          pill(row.status === "failed" ? "Falhou" : row.status === "pending" ? "Pendente" : "Enviada", kind),
+          h("span", { class: "micro", text: when }))));
+    }
+  }
+
+  async function loadReply() {
+    const R = refs.reply;
+    if (!R || !snap || !snap.auth) return;
+    R.status.textContent = "Carregando…";
+    try {
+      const cfg = await api("GET", "/api/app/autoreply");
+      reply.config = (cfg && cfg.config) || {};
+      reply.log = (cfg && cfg.log) || [];
+      reply.document = (cfg && cfg.document) || null;
+      if (!reply.audios.length) {
+        const audios = await api("GET", "/api/app/audios");
+        reply.audios = (audios && audios.audios) || [];
+      }
+      paintReply();
+      R.status.textContent = "";
+    } catch (err) {
+      R.status.textContent = err.message || "Não foi possível carregar.";
+    }
+  }
+
+  function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(new Error("Não foi possível ler o arquivo."));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function uploadReplyDocument() {
+    const R = refs.reply;
+    if (!R) return;
+    const file = R.fileInput.files && R.fileInput.files[0];
+    R.fileInput.value = "";
+    if (!file) return;
+    if (file.size > 15 * 1024 * 1024) {
+      R.status.textContent = "O PDF precisa ter até 15 MB.";
+      return;
+    }
+    R.status.textContent = "Enviando PDF…";
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      const res = await send({ type: "uploadDoc", name: file.name, mime: file.type, dataUrl: dataUrl });
+      if (!res || res.ok === false) throw new Error((res && res.error) || "Falha no envio do PDF.");
+      reply.document = res.data.document;
+      await saveReply({ document_id: reply.document.id });
+      R.status.textContent = "PDF anexado.";
+    } catch (err) {
+      R.status.textContent = err.message || "Falha no envio do PDF.";
+    }
+  }
+
+  async function saveReply(patch) {
+    const R = refs.reply;
+    if (!R) return;
+    const body = Object.assign({
+      enabled: R.toggle.checked,
+      text: R.textArea.value,
+      audio_id: R.audioSelect.value ? Number(R.audioSelect.value) : null,
+      document_id: reply.document ? reply.document.id : null,
+      delay_seconds: Number(R.delayInput.value) || 0,
+      repeat_hours: Number(R.repeatInput.value) || 0,
+      only_called: R.onlyCalled.checked
+    }, patch || {});
+    R.saveBtn.disabled = true;
+    try {
+      const res = await api("POST", "/api/app/autoreply", body);
+      reply.config = (res && res.config) || {};
+      reply.log = (res && res.log) || [];
+      reply.document = (res && res.document) || null;
+      paintReply();
+      R.status.textContent = reply.config.enabled ? "Resposta automática ativa." : "Resposta automática desligada.";
+      R.statusPill.textContent = reply.config.enabled ? "Ativa" : "Desligada";
+      R.statusPill.className = "pill " + (reply.config.enabled ? "ok" : "muted");
+    } catch (err) {
+      R.status.textContent = err.message || "Não foi possível salvar.";
+    } finally {
+      R.saveBtn.disabled = false;
     }
   }
 

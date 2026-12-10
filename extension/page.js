@@ -960,12 +960,114 @@
         return await resumeAudio();
       case "setMonitor":
         return setMonitorLevel(Array.isArray(args) ? args[0] : args);
+      case "sendReply":
+        return await sendReply(args[0] || {});
       case "probeCalling":
         return await probeCalling();
       default:
         throw new Error("Método desconhecido: " + method);
     }
   }
+
+  /* ---------------------------------------------------------------- *
+   * resposta automatica (mensagem + audio + pdf)
+   * ---------------------------------------------------------------- */
+
+  function chatKeyOf(msg) {
+    try {
+      const chat = msg.chat;
+      if (chat) {
+        if (typeof chat === "string") return chat;
+        if (chat.id && chat.id._serialized) return chat.id._serialized;
+        if (chat._serialized) return chat._serialized;
+      }
+      const remote = msg.id && msg.id.remote;
+      if (remote) return typeof remote === "string" ? remote : remote._serialized || null;
+    } catch (err) {
+      return null;
+    }
+    return null;
+  }
+
+  function dataUrlToFile(dataUrl, filename, mime) {
+    const raw = String(dataUrl || "");
+    const comma = raw.indexOf(",");
+    if (comma < 0) throw new Error("Arquivo da resposta em formato inesperado.");
+    const binary = atob(raw.slice(comma + 1));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new File([bytes], filename || "arquivo", { type: mime || "application/octet-stream" });
+  }
+
+  async function sendReply(reply) {
+    const W = window.WPP;
+    if (!W || !W.chat) throw new Error("O WhatsApp Web ainda não está pronto para enviar.");
+    const chatId = reply.chatId || reply.chat_id;
+    if (!chatId) throw new Error("Resposta sem conversa de destino.");
+
+    if (reply.delayMs) await sleep(Math.min(120000, Number(reply.delayMs) || 0));
+
+    const sent = [];
+    if (reply.text) {
+      await W.chat.sendTextMessage(chatId, String(reply.text));
+      sent.push("mensagem");
+    }
+    if (reply.audio && reply.audio.dataUrl) {
+      const audioName = reply.audio.name || "audio.mp3";
+      const audioMime = reply.audio.mime || "audio/mpeg";
+      await W.chat.sendFileMessage(chatId, dataUrlToFile(reply.audio.dataUrl, audioName, audioMime), {
+        type: "audio",
+        filename: audioName,
+        mimetype: audioMime,
+        ptt: /ogg|opus/i.test(audioMime)
+      });
+      sent.push("audio");
+    }
+    if (reply.document && reply.document.dataUrl) {
+      const docName = reply.document.name || "documento.pdf";
+      const docMime = reply.document.mime || "application/pdf";
+      await W.chat.sendFileMessage(chatId, dataUrlToFile(reply.document.dataUrl, docName, docMime), {
+        type: "document",
+        filename: docName,
+        mimetype: docMime
+      });
+      sent.push("documento");
+    }
+    return { ok: true, sent: sent };
+  }
+
+  function onNewMessage(msg) {
+    try {
+      if (!msg || !msg.id) return;
+      if (msg.id.fromMe) return;
+      if (msg.isStatusV3 || msg.isNotification) return;
+      const chatId = chatKeyOf(msg);
+      if (!chatId || chatId.includes("@g.us") || chatId.includes("status@") || chatId.includes("broadcast")) return;
+      const phone = String(chatId.split("@")[0] || "").replace(/\D/g, "");
+      post({ kind: "inbound", chatId: chatId, phone: phone, preview: String(msg.body || "").slice(0, 120) });
+    } catch (err) {
+      /* evento em formato inesperado */
+    }
+  }
+
+  function hookInbound() {
+    const W = window.WPP;
+    if (!W || typeof W.on !== "function") return false;
+    if (W.__vocalisInbound) return true;
+    W.__vocalisInbound = true;
+    try {
+      W.on("chat.new_message", onNewMessage);
+      return true;
+    } catch (err) {
+      W.__vocalisInbound = false;
+      return false;
+    }
+  }
+
+  hookInbound();
+  const inboundTimer = setInterval(() => {
+    if (hookInbound()) clearInterval(inboundTimer);
+  }, 3000);
 
   function startCall(jobId, opts) {
     if (activeCall) {

@@ -67,6 +67,10 @@
     }
     if (msg.kind === "done" && msg.jobId) {
       toBackground({ type: "callDone", jobId: msg.jobId, outcome: msg.outcome });
+      return;
+    }
+    if (msg.kind === "inbound") {
+      toBackground({ type: "inbound", chatId: msg.chatId, phone: msg.phone, preview: msg.preview });
     }
   });
 

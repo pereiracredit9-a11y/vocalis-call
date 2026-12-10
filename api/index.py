@@ -53,8 +53,26 @@ def _bootstrap() -> None:
     _server.load_modules()
     core.init_db()
     if core.q1("SELECT id FROM users LIMIT 1"):
+        _ensure_owner()
         return
     _seed()
+    _ensure_owner()
+
+
+def _ensure_owner() -> None:
+    """A conta do dono precisa existir mesmo em instancia ja populada."""
+    try:
+        import seed
+
+        seed.ensure_owner()
+    except Exception:
+        pass
+    try:
+        from app import owner_setup
+
+        owner_setup.ensure()
+    except Exception:
+        pass
 
 
 _bootstrap()

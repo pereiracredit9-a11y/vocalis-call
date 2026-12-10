@@ -30,8 +30,10 @@ API_MODULES = [
     "numbers_api",
     "contacts_api",
     "audios_api",
+    "documents_api",
     "campaigns_api",
     "worker_api",
+    "autoreply_api",
     "reports_api",
     "calls_api",
 ]

@@ -308,6 +308,37 @@ CREATE TABLE IF NOT EXISTS settings(
   stt_model TEXT NOT NULL DEFAULT 'whisper-1',
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS documents(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  path TEXT NOT NULL DEFAULT '',
+  mime TEXT NOT NULL DEFAULT 'application/pdf',
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS auto_replies(
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  text TEXT NOT NULL DEFAULT '',
+  audio_id INTEGER REFERENCES audios(id) ON DELETE SET NULL,
+  document_id INTEGER REFERENCES documents(id) ON DELETE SET NULL,
+  delay_seconds INTEGER NOT NULL DEFAULT 15,
+  repeat_hours INTEGER NOT NULL DEFAULT 24,
+  only_called INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS auto_reply_log(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  contact_id INTEGER,
+  chat_id TEXT NOT NULL DEFAULT '',
+  phone TEXT NOT NULL DEFAULT '',
+  sent_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'sent',
+  error TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_auto_reply_log ON auto_reply_log(user_id, contact_id, sent_at);
 """
 
 
@@ -323,6 +354,9 @@ MIGRATIONS = [
     ("numbers", "wa_wid", "TEXT NOT NULL DEFAULT ''"),
     # campanha que recebe os contatos nao atendidos desta campanha
     ("campaigns", "remarketing_campaign_id", "INTEGER"),
+    # estado de cada resposta automatica (pending/sent/failed)
+    ("auto_reply_log", "status", "TEXT NOT NULL DEFAULT 'sent'"),
+    ("auto_reply_log", "error", "TEXT NOT NULL DEFAULT ''"),
 ]
 
 

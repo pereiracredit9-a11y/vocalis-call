@@ -762,6 +762,74 @@ async function fetchAudioDataUrl(audio) {
 }
 
 /* ------------------------------------------------------------------ *
+ * resposta automatica (quem ligou e respondeu)
+ * ------------------------------------------------------------------ */
+
+const AUTO_REPLY_INFLIGHT = new Set();
+
+async function handleInbound(payload) {
+  const chatId = String((payload && payload.chatId) || "");
+  if (!chatId) return { ok: false, error: "Conversa sem identificador." };
+  if (AUTO_REPLY_INFLIGHT.has(chatId)) return { ok: true, replied: false, reason: "inflight" };
+
+  let logId = null;
+  AUTO_REPLY_INFLIGHT.add(chatId);
+  try {
+    const res = await api("/api/internal/worker/inbound", {
+      chat_id: chatId,
+      phone: (payload && payload.phone) || ""
+    });
+    const reply = res && res.reply;
+    if (!reply) return { ok: true, replied: false, reason: (res && res.reason) || "no_reply" };
+    logId = reply.log_id || null;
+
+    const tab = await findWaTab();
+    if (!tab || tab.id == null) throw new Error("A aba do WhatsApp Web foi fechada.");
+
+    let audio = null;
+    let document = null;
+    if (reply.audio) {
+      audio = Object.assign({}, reply.audio, { dataUrl: await fetchAudioDataUrl(reply.audio) });
+    }
+    if (reply.document) {
+      document = Object.assign({}, reply.document, { dataUrl: await fetchAudioDataUrl(reply.document) });
+    }
+
+    const answer = await chrome.tabs.sendMessage(tab.id, {
+      type: "page",
+      method: "sendReply",
+      args: [{
+        chatId: chatId,
+        text: reply.text || "",
+        delayMs: Number(reply.delay_ms) || 0,
+        audio: audio,
+        document: document
+      }]
+    });
+    if (!answer || answer.ok === false) throw new Error((answer && answer.error) || "O WhatsApp não confirmou o envio.");
+
+    if (logId) await reportInbound(logId, true, "");
+    await addLog("Resposta automatica enviada para " + (reply.name || chatId.split("@")[0]) + ".", "ok");
+    return { ok: true, replied: true, sent: (answer && answer.data && answer.data.sent) || [] };
+  } catch (err) {
+    const message = (err && err.message) || String(err);
+    if (logId) await reportInbound(logId, false, message);
+    await addLog("Falha na resposta automatica: " + message, "warn");
+    return { ok: false, error: message };
+  } finally {
+    AUTO_REPLY_INFLIGHT.delete(chatId);
+  }
+}
+
+async function reportInbound(logId, ok, error) {
+  try {
+    await api("/api/internal/worker/inbound-result", { log_id: logId, ok: ok, error: error || "" });
+  } catch (err) {
+    /* sem rede: o painel mostra a resposta como pendente */
+  }
+}
+
+/* ------------------------------------------------------------------ *
  * resultados
  * ------------------------------------------------------------------ */
 
@@ -1363,6 +1431,10 @@ async function handlePanelMessage(msg) {
     case "hangup":
       await requestHangup();
       return { ok: true };
+    case "inbound":
+      return handleInbound(msg);
+    case "uploadDoc":
+      return uploadDocMessage(msg);
     case "monitor": {
       // liga/desliga o áudio na caixa de som durante a ligação atual
       const level = msg.on === false ? 0 : clampInt(msg.level, 0, 100) / 100 || 0.85;

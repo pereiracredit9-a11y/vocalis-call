@@ -24,6 +24,31 @@ random.seed(7)
 DEMO_EMAIL = "demo@vocalis.app"
 DEMO_PASS = "demo123"
 
+# conta do dono: sobrevive em qualquer instancia (o seed roda no cold start)
+OWNER_EMAIL = "ticleidson@gmail.com"
+OWNER_PASS = "fortvia123"
+OWNER_NAME = "Ticleidson"
+
+
+def ensure_owner() -> int:
+    """Cria a conta do dono se ela ainda nao existir nesta instancia."""
+    email = OWNER_EMAIL.strip().lower()
+    row = core.q1("SELECT id FROM users WHERE email=?", (email,))
+    if row:
+        return int(row["id"])
+
+    now = core.now_iso()
+    uid = core.ex(
+        "INSERT INTO users(email,name,pass,plan,plan_status,created_at,trial_ends) VALUES(?,?,?,?,?,?,?)",
+        (email, OWNER_NAME, core.hash_password(OWNER_PASS), "escala", "active", now, None),
+    )
+    core.ex(
+        "INSERT INTO settings(user_id,tts_provider,tts_key,tts_voice,webhook,updated_at) VALUES(?,?,?,?,?,?)",
+        (uid, "offline", "", "nova", "", now),
+    )
+    core.log_event(uid, "auth", "Conta criada")
+    return int(uid)
+
 
 def reset_all() -> None:
     if os.path.exists(core.DB_PATH):
@@ -212,6 +237,15 @@ def main() -> None:
     print(f"  login: {DEMO_EMAIL} / {DEMO_PASS}")
     print("  numeros:", len(number_ids), "listas: 3", "audios:", len(audio_ids))
     print("  campanhas: 3 (1 concluida, 1 em andamento, 1 rascunho)")
+
+    ensure_owner()
+    print(f"  conta do dono: {OWNER_EMAIL}")
+    try:
+        from app import owner_setup
+
+        owner_setup.ensure()
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":

@@ -177,6 +177,37 @@ def main():
     check("conta devolve uso e ajustes", st == 200 and d.get("usage") and d.get("settings") is not None
           and "plan" not in d, f"{st} {str(d)[:160]}")
 
+    # ---------------------------------------------------------------- resposta automatica
+    st, d = call("/api/app/autoreply", token=token)
+    check("resposta automatica comeca desligada", st == 200
+          and (d.get("config") or {}).get("enabled") is False and isinstance(d.get("log"), list),
+          f"{st} {str(d)[:160]}")
+
+    st, d = call("/api/app/autoreply", {
+        "enabled": True, "text": "Oi {nome}, vi que voce me chamou.", "audio_id": audio.get("id"),
+        "delay_seconds": 0, "repeat_hours": 24, "only_called": True,
+    }, token)
+    check("salva resposta automatica", st == 200 and (d.get("config") or {}).get("enabled") is True
+          and d.get("audio"), f"{st} {str(d)[:200]}")
+
+    contact = (job or {}).get("contact") or {}
+    phone = contact.get("phone") or ""
+    chat_id = (phone + "@c.us") if phone else ""
+    st, d = call("/api/internal/worker/inbound", {"chat_id": chat_id, "phone": phone}, token)
+    reply = (d or {}).get("reply") or {}
+    check("responde quem ligou", st == 200 and reply.get("text", "").startswith("Oi ")
+          and reply.get("audio"), f"{st} {str(d)[:200]}")
+
+    st, d = call("/api/internal/worker/inbound-result", {"log_id": reply.get("log_id"), "ok": True}, token)
+    check("resultado da resposta registrado", st == 200 and d.get("status") == "sent", f"{st} {d}")
+
+    st, d = call("/api/internal/worker/inbound", {"chat_id": chat_id, "phone": phone}, token)
+    check("nao repete a resposta", st == 200 and not d.get("reply")
+          and d.get("reason") in ("duplicate", "recent"), f"{st} {d}")
+
+    st, d = call("/api/internal/worker/inbound", {"chat_id": "559900000000@c.us", "phone": "559900000000"}, token)
+    check("ignora contato desconhecido", st == 200 and not d.get("reply"), f"{st} {d}")
+
     # ---------------------------------------------------------------- encerramento
     print(f"\n{G if fail_count == 0 else R}{ok_count} ok, {fail_count} falhas{X}")
     sys.exit(1 if fail_count else 0)

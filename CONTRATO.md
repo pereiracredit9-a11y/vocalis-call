@@ -96,6 +96,29 @@ GET    /api/app/audios/<id>/file         -> binario (login=False, aceita token n
 Sem provedor configurado: gera WAV sintetico com `core.generate_tone_wav` (modo demo),
 `preview_wav:true` e grava `duration_ms`. `url` = `/api/app/audios/<id>/file`.
 
+### documentos (PDF) — `app/documents_api.py`
+```
+GET    /api/app/documents               -> {documents:[{id,name,mime,size_bytes,created_at,url}]}
+POST   /api/app/documents/upload        multipart: file, name -> {document}
+DELETE /api/app/documents/<id>
+GET    /api/app/documents/<id>/file      -> binario (login=False, aceita token na query)
+```
+Limite de 15 MB por arquivo. `url` = `/api/app/documents/<id>/file`.
+
+### resposta automatica — `app/autoreply_api.py`
+```
+GET    /api/app/autoreply  -> {config:{enabled,text,audio_id,document_id,delay_seconds,repeat_hours,
+                                        only_called,updated_at},audio,document,log:[...]}
+POST   /api/app/autoreply  {enabled,text,audio_id,document_id,delay_seconds,repeat_hours,only_called}
+POST   /api/internal/worker/inbound {chat_id,phone} -> {reply:{log_id,contact_id,name,text,delay_ms,audio,document}}
+                                                    ou {reply:null,reason}
+POST   /api/internal/worker/inbound-result {log_id,ok,error} -> {ok,status}
+```
+`inbound` e chamado pela extensao quando chega mensagem (fora de grupo). So responde contato
+conhecido que ja teve ligacao (`only_called`), respeita 90 s de deduplicacao, o intervalo
+`repeat_hours` e devolve texto com `{nome}`/`{primeiro_nome}`/`{telefone}` trocados.
+`inbound-result` fecha o registro em `auto_reply_log` como `sent` ou `failed`.
+
 ### campanhas (agent B) — `app/campaigns_api.py`
 ```
 GET    /api/app/campaigns -> {campaigns:[{...,stats:{total,queued,done,answered,listened}}]}

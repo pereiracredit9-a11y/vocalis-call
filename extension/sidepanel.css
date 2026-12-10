@@ -441,8 +441,7 @@ select { cursor: pointer; }
 /* ---------------------------------------------------------------- tabbar */
 
 .tabbar {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  display: flex;
   gap: 4px;
   padding: 7px 10px 9px;
   border-top: 1px solid var(--line-soft);
@@ -453,6 +452,8 @@ select { cursor: pointer; }
 .tabbar[hidden] { display: none; }
 
 .tab {
+  flex: 1;
+  min-width: 0;
   display: grid; gap: 3px; place-items: center;
   padding: 6px 0 4px;
   border: 0; border-radius: 10px;
@@ -913,3 +914,69 @@ select { cursor: pointer; }
   color: #fff;
   box-shadow: 0 10px 22px -14px rgba(59, 130, 246, 0.95), inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
+
+/* ---------- responder quem ligou ---------- */
+
+.reply-text {
+  width: 100%;
+  min-height: 74px;
+  resize: vertical;
+  padding: 10px 11px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.reply-text::placeholder { color: var(--text-3); }
+.reply-text:focus {
+  outline: none;
+  border-color: rgba(59, 130, 246, 0.65);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.reply-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+.reply-doc {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px dashed var(--line);
+  border-radius: var(--r-sm);
+  background: rgba(255, 255, 255, 0.015);
+}
+.reply-doc .micro {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reply-doc .btn { flex: none; }
+
+.reply-check { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); cursor: pointer; }
+.reply-check input { width: 15px; height: 15px; accent-color: var(--accent); }
+
+.reply-log { display: grid; gap: 7px; }
+.reply-log .item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.reply-log .who { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.reply-log .who .avatar { width: 26px; height: 26px; font-size: 10px; }
+.reply-log .who b {
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reply-row input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
+.reply-row input[type="number"]::-webkit-inner-spin-button,
+.reply-row input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
