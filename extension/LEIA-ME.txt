@@ -1,0 +1,32 @@
+Vocalis Call — extensao do Chrome
+================================
+
+Instalar (Chrome, Edge, Brave ou Opera com Chrome)
+-------------------------------------------------
+1. Descompacte este arquivo em uma pasta que voces vai manter
+   (ex.: C:\VocalisCall-extensao).
+2. Abra chrome://extensions
+3. Ligue o "Modo do desenvolvedor" (canto superior direito).
+4. Clique em "Carregar sem compactacao" e escolha a pasta descompactada
+   (a que tem o manifest.json).
+5. Clique no icone do Vocalis Call na barra e abra o painel lateral.
+
+Usar
+----
+- No painel lateral, entre com a conta do Vocalis Call
+  (na demo: demo@vocalis.app / demo123).
+- Informe o endereco do painel: http://127.0.0.1:8787
+  ou https://ligzap.vercel.app
+- Abra https://web.whatsapp.com e conecte o numero por QR Code.
+- Deixe o WhatsApp Web aberto: e ele que faz as ligacoes.
+
+Atualizar
+---------
+Substitua os arquivos na mesma pasta e clique em "Recarregar"
+no cartao da extensao em chrome://extensions.
+Nao e preciso reinstalar; login e configuracao continuam salvos.
+
+Observacao
+----------
+A extensao fica fora da Chrome Web Store, entao o Chrome mostra um aviso
+de extensao carregada manualmente. Isso e esperado nesse modo.
