@@ -1,0 +1,600 @@
+"""Nucleo do LigZap Clone: banco, autenticacao, roteamento e utilidades HTTP.
+
+Sem dependencias externas de proposito: roda com o Python da maquina, sem pip.
+Todas as APIs do projeto importam deste modulo.
+
+Contrato de um handler:
+
+    def handler(ctx) -> tuple[int, Any]
+        ctx.path_params   dict (vindos do regex da rota)
+        ctx.query         dict[str, str]
+        ctx.body          dict (JSON) - pode ser {} se nao houver corpo
+        ctx.raw           bytes do corpo
+        ctx.files         dict[str, UploadedFile] quando multipart
+        ctx.headers       dict[str, str] (chaves em minusculo)
+        ctx.user          dict do usuario autenticado (apenas com @login)
+        ctx.method / ctx.path
+
+    retorno: (status, dict|list)  -> JSON
+             (status, Raw(bytes, content_type)) -> resposta crua
+"""
+from __future__ import annotations
+
+import datetime as _dt
+import hashlib
+import hmac
+import json
+import mimetypes
+import os
+import re
+import secrets
+import sqlite3
+import threading
+import time
+from dataclasses import dataclass
+from typing import Any, Callable
+
+# ---------------------------------------------------------------------------
+# Caminhos
+# ---------------------------------------------------------------------------
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA_DIR = os.path.join(BASE_DIR, "data")
+UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
+WEB_DIR = os.path.join(BASE_DIR, "web")
+DB_PATH = os.environ.get("LIGZAP_DB", os.path.join(DATA_DIR, "ligzap.db"))
+
+for _d in (DATA_DIR, UPLOAD_DIR):
+    os.makedirs(_d, exist_ok=True)
+
+# ---------------------------------------------------------------------------
+# Erros e resposta crua
+# ---------------------------------------------------------------------------
+
+
+class HttpError(Exception):
+    def __init__(self, status: int, message: str, code: str = "error", extra: dict | None = None):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+        self.code = code
+        self.extra = extra or {}
+
+
+@dataclass
+class Raw:
+    body: bytes
+    content_type: str = "application/octet-stream"
+    headers: dict | None = None
+
+
+@dataclass
+class UploadedFile:
+    filename: str
+    content_type: str
+    data: bytes
+
+    def save(self, subdir: str = "") -> str:
+        ext = os.path.splitext(self.filename)[1].lower() or ".bin"
+        ext = re.sub(r"[^a-z0-9.]", "", ext)[:8]
+        name = secrets.token_hex(12) + ext
+        folder = os.path.join(UPLOAD_DIR, subdir) if subdir else UPLOAD_DIR
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, name), "wb") as fh:
+            fh.write(self.data)
+        return os.path.join(subdir, name) if subdir else name
+
+
+# ---------------------------------------------------------------------------
+# Banco
+# ---------------------------------------------------------------------------
+_local = threading.local()
+
+
+def now_iso() -> str:
+    return _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat()
+
+
+def today() -> str:
+    return _dt.datetime.now(_dt.timezone.utc).date().isoformat()
+
+
+def db() -> sqlite3.Connection:
+    """Conexao por thread (o servidor e multi-thread)."""
+    conn = getattr(_local, "conn", None)
+    if conn is None:
+        conn = sqlite3.connect(DB_PATH, timeout=30, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("PRAGMA busy_timeout=8000")
+        _local.conn = conn
+    return conn
+
+
+def q(sql: str, params: tuple | list = ()) -> list[dict]:
+    cur = db().execute(sql, params)
+    rows = [dict(r) for r in cur.fetchall()]
+    cur.close()
+    return rows
+
+
+def q1(sql: str, params: tuple | list = ()) -> dict | None:
+    rows = q(sql, params)
+    return rows[0] if rows else None
+
+
+def ex(sql: str, params: tuple | list = ()) -> int:
+    cur = db().execute(sql, params)
+    rid = cur.lastrowid
+    cur.close()
+    return rid or 0
+
+
+def tx():
+    """Contexto simples de transacao: `with tx(): ...`"""
+    class _Tx:
+        def __enter__(self):
+            db().execute("BEGIN IMMEDIATE")
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            if exc_type:
+                db().execute("ROLLBACK")
+            else:
+                db().execute("COMMIT")
+            return False
+
+    return _Tx()
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  email TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL DEFAULT '',
+  pass TEXT NOT NULL,
+  plan TEXT NOT NULL DEFAULT 'pro',
+  plan_status TEXT NOT NULL DEFAULT 'active',
+  role TEXT NOT NULL DEFAULT 'user',
+  created_at TEXT NOT NULL DEFAULT '',
+  trial_ends TEXT
+);
+CREATE TABLE IF NOT EXISTS sessions(
+  token TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS numbers(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  label TEXT NOT NULL DEFAULT '',
+  phone TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'offline',
+  qr TEXT,
+  connect_action TEXT,
+  connected_at TEXT,
+  last_seen TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS lists(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS contacts(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  list_id INTEGER REFERENCES lists(id) ON DELETE SET NULL,
+  name TEXT NOT NULL DEFAULT '',
+  phone TEXT NOT NULL,
+  vars TEXT NOT NULL DEFAULT '{}',
+  tags TEXT NOT NULL DEFAULT '',
+  last_result TEXT,
+  last_called TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_contacts_user ON contacts(user_id, list_id);
+CREATE TABLE IF NOT EXISTS audios(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'upload',
+  path TEXT NOT NULL DEFAULT '',
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  voice TEXT NOT NULL DEFAULT '',
+  text TEXT NOT NULL DEFAULT '',
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS campaigns(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'audio',
+  list_id INTEGER REFERENCES lists(id) ON DELETE SET NULL,
+  audio_id INTEGER REFERENCES audios(id) ON DELETE SET NULL,
+  number_id INTEGER REFERENCES numbers(id) ON DELETE SET NULL,
+  ring_ms INTEGER NOT NULL DEFAULT 25000,
+  interval_min INTEGER NOT NULL DEFAULT 20,
+  interval_max INTEGER NOT NULL DEFAULT 60,
+  window_start TEXT NOT NULL DEFAULT '09:00',
+  window_end TEXT NOT NULL DEFAULT '18:00',
+  days TEXT NOT NULL DEFAULT '[1,2,3,4,5]',
+  daily_cap INTEGER NOT NULL DEFAULT 0,
+  retry_no_answer INTEGER NOT NULL DEFAULT 1,
+  record_audio INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'draft',
+  post_rules TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  started_at TEXT,
+  finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS jobs(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  campaign_id INTEGER NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL,
+  contact_id INTEGER NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+  number_id INTEGER,
+  position INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'queued',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  claimed_by TEXT,
+  claimed_at TEXT,
+  started_at TEXT,
+  ended_at TEXT,
+  result TEXT,
+  ring_ms INTEGER NOT NULL DEFAULT 0,
+  listened_ms INTEGER NOT NULL DEFAULT 0,
+  audio_ms INTEGER NOT NULL DEFAULT 0,
+  error TEXT,
+  chat_id TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_jobs_campaign ON jobs(campaign_id, status);
+CREATE INDEX IF NOT EXISTS idx_jobs_queue ON jobs(status, number_id);
+CREATE TABLE IF NOT EXISTS calls(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_id INTEGER,
+  campaign_id INTEGER,
+  user_id INTEGER NOT NULL,
+  contact_id INTEGER,
+  number_id INTEGER,
+  result TEXT,
+  ring_ms INTEGER NOT NULL DEFAULT 0,
+  listened_ms INTEGER NOT NULL DEFAULT 0,
+  audio_ms INTEGER NOT NULL DEFAULT 0,
+  recording TEXT,
+  transcript TEXT,
+  started_at TEXT,
+  ended_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_calls_user ON calls(user_id, ended_at);
+CREATE TABLE IF NOT EXISTS outbox(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  job_id INTEGER,
+  phone TEXT NOT NULL,
+  text TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at TEXT NOT NULL,
+  sent_at TEXT
+);
+CREATE TABLE IF NOT EXISTS events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  type TEXT NOT NULL,
+  message TEXT NOT NULL DEFAULT '',
+  payload TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_events_user ON events(user_id, id);
+CREATE TABLE IF NOT EXISTS settings(
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  tts_provider TEXT NOT NULL DEFAULT 'offline',
+  tts_key TEXT NOT NULL DEFAULT '',
+  tts_voice TEXT NOT NULL DEFAULT 'nova',
+  webhook TEXT NOT NULL DEFAULT '',
+  caller_id TEXT NOT NULL DEFAULT '',
+  stt_url TEXT NOT NULL DEFAULT '',
+  stt_key TEXT NOT NULL DEFAULT '',
+  stt_model TEXT NOT NULL DEFAULT 'whisper-1',
+  updated_at TEXT NOT NULL
+);
+"""
+
+
+# colunas adicionadas depois da primeira versao do banco: (tabela, coluna, ddl)
+MIGRATIONS = [
+    ("campaigns", "record_audio", "INTEGER NOT NULL DEFAULT 1"),
+    ("settings", "stt_url", "TEXT NOT NULL DEFAULT ''"),
+    ("settings", "stt_key", "TEXT NOT NULL DEFAULT ''"),
+    ("settings", "stt_model", "TEXT NOT NULL DEFAULT 'whisper-1'"),
+]
+
+
+def _columns(conn, table: str) -> set[str]:
+    try:
+        rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+    except sqlite3.Error:
+        return set()
+    return {str(row["name"]) for row in rows}
+
+
+def migrate(conn) -> None:
+    """Idempotente: adiciona colunas que nao existem no banco em uso."""
+    for table, column, ddl in MIGRATIONS:
+        if column in _columns(conn, table):
+            continue
+        try:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+        except sqlite3.Error as exc:
+            print(f"  aviso: migracao {table}.{column}: {exc}")
+    conn.commit()
+
+
+def init_db() -> None:
+    conn = db()
+    conn.executescript(SCHEMA)
+    migrate(conn)
+
+
+# ---------------------------------------------------------------------------
+# Senhas e tokens
+# ---------------------------------------------------------------------------
+_SCRYPT = dict(n=2 ** 14, r=8, p=1, dklen=32)
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    dk = hashlib.scrypt(password.encode(), salt=salt, maxmem=0, **_SCRYPT)
+    import base64
+
+    return "scrypt$%d$%d$%d$%s$%s" % (
+        _SCRYPT["n"], _SCRYPT["r"], _SCRYPT["p"],
+        base64.b64encode(salt).decode(), base64.b64encode(dk).decode(),
+    )
+
+
+def verify_password(password: str, encoded: str) -> bool:
+    try:
+        scheme, n, r, p, salt_b64, dk_b64 = encoded.split("$")
+        import base64
+
+        salt = base64.b64decode(salt_b64)
+        expected = base64.b64decode(dk_b64)
+        actual = hashlib.scrypt(
+            password.encode(), salt=salt, n=int(n), r=int(r), p=int(p),
+            dklen=len(expected), maxmem=0,
+        )
+        return hmac.compare_digest(actual, expected)
+    except Exception:
+        return False
+
+
+_DUMMY = hash_password("dummy-password-constant-time")
+
+
+def create_session(user_id: int) -> str:
+    token = secrets.token_urlsafe(32)
+    now = _dt.datetime.now(_dt.timezone.utc)
+    ex(
+        "INSERT INTO sessions(token,user_id,created_at,expires_at) VALUES(?,?,?,?)",
+        (token, user_id, now.isoformat(), (now + _dt.timedelta(days=30)).isoformat()),
+    )
+    return token
+
+
+def user_from_token(token: str) -> dict | None:
+    if not token:
+        return None
+    row = q1(
+        "SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires_at>?",
+        (token, _dt.datetime.now(_dt.timezone.utc).isoformat()),
+    )
+    return row
+
+
+# ---------------------------------------------------------------------------
+# Roteamento
+# ---------------------------------------------------------------------------
+ROUTES: list[tuple[str, re.Pattern, Callable, bool]] = []
+
+
+def route(method: str, pattern: str, *, login: bool = True):
+    """Registra uma rota. `pattern` e regex ancorado; grupos viram ctx.path_params numerados."""
+    compiled = re.compile("^" + pattern + "/?$")
+
+    def deco(fn):
+        ROUTES.append((method.upper(), compiled, fn, login))
+        return fn
+
+    return deco
+
+
+def get(pattern: str, *, login: bool = True):
+    return route("GET", pattern, login=login)
+
+
+def post(pattern: str, *, login: bool = True):
+    return route("POST", pattern, login=login)
+
+
+def delete(pattern: str, *, login: bool = True):
+    return route("DELETE", pattern, login=login)
+
+
+def patch(pattern: str, *, login: bool = True):
+    return route("PATCH", pattern, login=login)
+
+
+class Ctx:
+    def __init__(self, method: str, path: str, query: dict, headers: dict, raw: bytes,
+                 body: dict, files: dict, params: dict, token: str | None):
+        self.method = method
+        self.path = path
+        self.query = query
+        self.headers = headers
+        self.raw = raw
+        self.body = body
+        self.files = files
+        self.path_params = params
+        self.token = token
+        self.user: dict | None = None
+
+    # helpers
+    def need(self, *keys) -> None:
+        missing = [k for k in keys if self.body.get(k) in (None, "")]
+        if missing:
+            raise HttpError(400, f"Campo obrigatorio: {', '.join(missing)}", "missing_field")
+
+    def arg(self, key: str, default: Any = None) -> Any:
+        v = self.body.get(key, default)
+        return v if v not in (None, "") else default
+
+    @property
+    def user_id(self) -> int:
+        if not self.user:
+            raise HttpError(401, "Sessao expirada. Entre de novo.", "unauthenticated")
+        return int(self.user["id"])
+
+
+# ---------------------------------------------------------------------------
+# Multipart (upload de audio)
+# ---------------------------------------------------------------------------
+def parse_multipart(content_type: str, raw: bytes) -> dict[str, UploadedFile]:
+    m = re.search(r'boundary="?([^";]+)"?', content_type or "")
+    if not m:
+        return {}
+    boundary = ("--" + m.group(1)).encode()
+    files: dict[str, UploadedFile] = {}
+    for part in raw.split(boundary):
+        if not part or part in (b"--\r\n", b"--", b"\r\n"):
+            continue
+        if b"\r\n\r\n" not in part:
+            continue
+        head, data = part.split(b"\r\n\r\n", 1)
+        data = data[:-2] if data.endswith(b"\r\n") else data
+        text = head.decode("utf-8", "replace")
+        name_m = re.search(r'name="([^"]*)"', text)
+        file_m = re.search(r'filename="([^"]*)"', text)
+        if not name_m:
+            continue
+        name = name_m.group(1)
+        if file_m:
+            ctype = re.search(r"Content-Type:\s*([^\r\n;]+)", text)
+            files[name] = UploadedFile(
+                file_m.group(1) or "audio.bin",
+                (ctype.group(1).strip() if ctype else "application/octet-stream"),
+                data,
+            )
+        else:
+            files[name] = UploadedFile("", "text/plain", data)
+    return files
+
+
+def form_value(files: dict[str, UploadedFile], key: str, default: str = "") -> str:
+    f = files.get(key)
+    return f.data.decode("utf-8", "replace") if f else default
+
+
+# ---------------------------------------------------------------------------
+# Eventos / outbox / helpers de dominio
+# ---------------------------------------------------------------------------
+def log_event(user_id: int, type_: str, message: str = "", **payload) -> None:
+    ex(
+        "INSERT INTO events(user_id,type,message,payload,created_at) VALUES(?,?,?,?,?)",
+        (user_id, type_, message, json.dumps(payload, ensure_ascii=False), now_iso()),
+    )
+
+
+def normalize_phone(raw: str) -> str:
+    digits = re.sub(r"\D", "", raw or "")
+    if not digits:
+        return ""
+    if digits.startswith("55") and len(digits) >= 12:
+        return digits
+    if len(digits) in (10, 11):
+        return "55" + digits
+    return digits
+
+
+def result_label(result: str) -> str:
+    return {
+        "listened": "Ouviu o audio inteiro",
+        "partial": "Desligou no meio do audio",
+        "answered": "Atendeu (sem audio)",
+        "no_answer": "Nao atendeu",
+        "busy": "Recusou / ocupado",
+        "not_on_whatsapp": "Numero sem WhatsApp",
+        "talked": "Conversou (ao vivo)",
+        "hangup_panel": "Desligada pelo painel",
+        "error": "Erro",
+    }.get(result or "", "Sem resultado")
+
+
+def audio_duration_ms(path: str) -> int:
+    """Duracao aproximada de WAV/OGG/MP3 sem bibliotecas externas.
+    WAV: header RIFF. MP3/OGG: estimativa por tamanho quando nao houver metadado."""
+    full = os.path.join(UPLOAD_DIR, path)
+    try:
+        with open(full, "rb") as fh:
+            head = fh.read(4096)
+        if head[:4] == b"RIFF" and head[8:12] == b"WAVE":
+            # procura chunk 'fmt ' e 'data'
+            import struct
+
+            pos = 12
+            byte_rate = 0
+            data_size = 0
+            while pos + 8 <= len(head):
+                cid = head[pos:pos + 4]
+                size = struct.unpack("<I", head[pos + 4:pos + 8])[0]
+                if cid == b"fmt ":
+                    byte_rate = struct.unpack("<I", head[pos + 16:pos + 20])[0]
+                elif cid == b"data":
+                    data_size = size
+                    break
+                pos += 8 + size + (size & 1)
+            if byte_rate:
+                return int(data_size / byte_rate * 1000)
+        size = os.path.getsize(full)
+        # 128 kbps como padrao
+        return int(size / 16000 * 1000)
+    except Exception:
+        return 0
+
+
+def generate_tone_wav(text: str, seconds: float = 2.0, freq: float = 440.0) -> bytes:
+    """WAV sintetico para o modo sem provedor de TTS: garante fluxo completo em demonstracao."""
+    import math
+    import struct
+
+    rate = 16000
+    frames = int(rate * max(0.5, seconds))
+    body = bytearray()
+    for i in range(frames):
+        # dois tons alternados + envelope suave
+        f = freq if (i // (rate // 4)) % 2 == 0 else freq * 1.5
+        env = min(1.0, min(i, frames - i) / (rate * 0.05))
+        val = int(12000 * env * math.sin(2 * math.pi * f * i / rate))
+        body += struct.pack("<h", val)
+    header = b"RIFF" + struct.pack("<I", 36 + len(body)) + b"WAVE"
+    header += b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16)
+    header += b"data" + struct.pack("<I", len(body))
+    return header + bytes(body)
+
+
+def csv_escape(value: Any) -> str:
+    s = str(value if value is not None else "")
+    if any(c in s for c in ',"\n\r'):
+        return '"' + s.replace('"', '""') + '"'
+    return s
+
+
+def to_csv(rows: list[dict], columns: list[str]) -> str:
+    out = [",".join(columns)]
+    for r in rows:
+        out.append(",".join(csv_escape(r.get(c)) for c in columns))
+    return "\ufeff" + "\r\n".join(out) + "\r\n"

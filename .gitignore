@@ -1,0 +1,17 @@
+# banco e uploads locais
+data/
+!data/.gitkeep
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# vercel
+.vercel/
+.vercel-out/
+
+# sistema
+.DS_Store
+Thumbs.db
