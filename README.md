@@ -66,20 +66,31 @@ desligada.
 
 ## Deploy
 
-O repositório é a fonte para o Vercel e para o GitHub. O `vercel.json` publica o
-painel (`web/`) como estático e manda `/api/*` para o backend Python.
+Dois destinos, um repositório:
 
-1. **GitHub** — o repositório já está publicado; o Vercel importa por ele.
-2. **Vercel** — importe o repositório, mantenha as configurações do `vercel.json`.
-3. **Backend** — este servidor é `http.server` + SQLite, então não roda dentro do
-   Vercel. Suba `server.py` em uma máquina com disco (VPS, Render, Fly, Railway) e
-   troque em `vercel.json`:
+- **Painel + API no Vercel** — `vercel.json` monta o painel estático (`web/`) e
+  publica `api/index.py`, que reaproveita o mesmo roteador do `server.py`. O
+  rewrite manda `/api/*` para a função e devolve o caminho original em `__p`.
+- **Banco** — no Vercel o SQLite e os uploads ficam em `/tmp/vocalis`, o único
+  diretório gravável. A conta demo (`demo@vocalis.app` / `demo123`) é criada no
+  primeiro acesso e os dados duram enquanto a instância estiver quente; cold
+  start começa do zero.
 
-   ```json
-   "destination": "https://SEU-BACKEND.onrender.com/api/:path*"
-   ```
+Para dados permanentes, suba `server.py` numa máquina com disco (VPS, Render,
+Fly, Railway) e troque o rewrite de `/api/:path*` no `vercel.json` para apontar
+a ela:
 
-   Sem esse passo o painel abre no Vercel, mas login e dados não respondem.
+```json
+{ "source": "/api/:path*", "destination": "https://SEU-BACKEND/api/:path*" }
+```
+
+Comandos usados:
+
+```powershell
+gh repo create vocalis-call --public --source=. --remote=origin --push
+vercel link --yes
+vercel --prod
+```
 
 Para uma instalação só local, `py server.py` continua sendo o caminho.
 

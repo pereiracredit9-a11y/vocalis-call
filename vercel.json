@@ -3,14 +3,18 @@
   "buildCommand": "rm -rf .vercel-out && mkdir -p .vercel-out && cp -r web/. .vercel-out/",
   "outputDirectory": ".vercel-out",
   "cleanUrls": true,
-  "trailingSlash": false,
+  "functions": {
+    "api/index.py": {
+      "includeFiles": "{app/**,server.py}"
+    }
+  },
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://FILL-BACKEND-URL/api/:path*"
+      "destination": "/api/index?__p=:path*"
     },
     {
-      "source": "/:path*",
+      "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
   ]

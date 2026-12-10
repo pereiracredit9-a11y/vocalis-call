@@ -38,7 +38,8 @@ from typing import Any, Callable
 # Caminhos
 # ---------------------------------------------------------------------------
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA_DIR = os.path.join(BASE_DIR, "data")
+# LIGZAP_DATA permite apontar dados para outro disco (no Vercel, /tmp).
+DATA_DIR = os.environ.get("LIGZAP_DATA") or os.path.join(BASE_DIR, "data")
 UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
 WEB_DIR = os.path.join(BASE_DIR, "web")
 DB_PATH = os.environ.get("LIGZAP_DB", os.path.join(DATA_DIR, "ligzap.db"))
