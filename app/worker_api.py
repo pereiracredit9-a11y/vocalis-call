@@ -241,6 +241,9 @@ def worker_heartbeat(ctx):
             qr = item.get("qr")
             qr = row["qr"] if qr is None else str(qr)
             phone = core.normalize_phone(str(item.get("phone") or "")) or row["phone"]
+            wa_name = str(item.get("name") or "").strip()[:80] or (row["wa_name"] or "")
+            wa_device = str(item.get("device") or "").strip()[:40] or (row["wa_device"] or "")
+            wa_wid = str(item.get("wid") or "").strip()[:40] or (row["wa_wid"] or "")
             action = row["connect_action"]
             connected_at = row["connected_at"]
             if status == "open" and not connected_at:
@@ -250,10 +253,12 @@ def worker_heartbeat(ctx):
             core.ex(
                 """
                 UPDATE numbers
-                   SET status=?, qr=?, phone=?, last_seen=?, connect_action=?, connected_at=?
+                   SET status=?, qr=?, phone=?, last_seen=?, connect_action=?, connected_at=?,
+                       wa_name=?, wa_device=?, wa_wid=?
                  WHERE id=? AND user_id=?
                 """,
-                (status, qr, phone, now, action, connected_at, nid, user["id"]),
+                (status, qr, phone, now, action, connected_at,
+                 wa_name, wa_device, wa_wid, nid, user["id"]),
             )
 
     pending = core.q(
@@ -266,7 +271,8 @@ def worker_heartbeat(ctx):
     )
     numbers_state = core.q(
         """
-        SELECT id, label, phone, status, qr, connected_at, last_seen
+        SELECT id, label, phone, status, qr, connected_at, last_seen,
+               wa_name, wa_device, wa_wid
           FROM numbers WHERE user_id=? ORDER BY id
         """,
         (user["id"],),
@@ -562,6 +568,40 @@ def job_result(ctx):
                 "UPDATE contacts SET last_result=?, last_called=? WHERE id=?",
                 (result, now, job["contact_id"]),
             )
+
+        # nao atendidos seguem para a campanha de remarketing, se configurada
+        retry_id = int(campaign.get("remarketing_campaign_id") or 0)
+        if retry_id and result in ("no_answer", "busy"):
+            target = core.q1("SELECT id, name, status FROM campaigns WHERE id=? AND user_id=?",
+                             (retry_id, user["id"]))
+            already = core.q1(
+                "SELECT id FROM jobs WHERE campaign_id=? AND contact_id=?"
+                " AND status IN ('queued','running') LIMIT 1",
+                (retry_id, job["contact_id"]),
+            )
+            if target and not already:
+                nxt = core.q1(
+                    "SELECT COALESCE(MAX(position),0)+1 AS p FROM jobs WHERE campaign_id=?",
+                    (retry_id,),
+                ) or {}
+                core.ex(
+                    """
+                    INSERT INTO jobs(campaign_id, user_id, contact_id, number_id,
+                                     position, status, created_at)
+                    VALUES(?,?,?,?,?,'queued',?)
+                    """,
+                    (retry_id, user["id"], job["contact_id"], job["number_id"],
+                     int(nxt.get("p") or 1), now),
+                )
+                core.log_event(
+                    user["id"],
+                    "remarketing",
+                    f"Contato enviado para {target['name']}: {core.result_label(result)}",
+                    job_id=job["id"],
+                    campaign_id=retry_id,
+                    origin_campaign_id=job["campaign_id"],
+                    contact_id=job["contact_id"],
+                )
 
         # regras de mensagem por resultado
         messages: list[tuple[str, str]] = []

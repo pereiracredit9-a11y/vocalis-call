@@ -706,3 +706,210 @@ select { cursor: pointer; }
   .stat-grid { grid-template-columns: repeat(2, 1fr); }
   .brand-sub { display: none; }
 }
+
+/* =========================================================================
+   Acabamento Vocalis Call — identidade azul, cartões com brilho, campanhas
+   com status visível e a folha de identificação do WhatsApp conectado.
+   ========================================================================= */
+
+:root {
+  --grad-brand: linear-gradient(140deg, #60a5fa 0%, #3b82f6 46%, #1d4ed8 100%);
+  --grad-card: linear-gradient(180deg, rgba(255, 255, 255, 0.032), rgba(255, 255, 255, 0) 46%);
+  --shadow-card: 0 18px 38px -30px rgba(2, 6, 23, 0.9);
+}
+
+/* ---------- marca ---------- */
+
+.mark {
+  border: 0;
+  background: var(--grad-brand);
+  color: #fff;
+  border-radius: 11px;
+  box-shadow:
+    0 8px 18px -10px rgba(59, 130, 246, 0.85),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.brand-text strong { font-size: 14px; letter-spacing: -0.3px; }
+
+.topbar {
+  background:
+    radial-gradient(240px 90px at 8% -40%, rgba(59, 130, 246, 0.22), transparent 70%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.03), transparent);
+  border-bottom: 1px solid var(--line);
+}
+
+.conn { background: rgba(59, 130, 246, 0.08); border-color: rgba(59, 130, 246, 0.26); color: #cfe0ff; }
+
+/* ---------- cartões ---------- */
+
+.card {
+  background: var(--grad-card), var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.card::after {
+  content: "";
+  position: absolute;
+  inset: 0 14px auto;
+  height: 1px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.12), transparent);
+  pointer-events: none;
+}
+
+.number {
+  background:
+    radial-gradient(320px 120px at 100% -20%, rgba(59, 130, 246, 0.24), transparent 72%),
+    linear-gradient(180deg, rgba(59, 130, 246, 0.07), rgba(59, 130, 246, 0) 60%),
+    var(--surface);
+  border-color: rgba(59, 130, 246, 0.22);
+}
+
+.num-side { display: flex; align-items: center; gap: 6px; flex: none; }
+
+.id-row { display: flex; align-items: center; gap: 9px; margin-top: 9px; min-width: 0; }
+.id-avatar {
+  width: 34px; height: 34px; flex: none;
+  border-radius: 11px;
+  background: rgba(59, 130, 246, 0.14);
+  border: 1px solid rgba(59, 130, 246, 0.3);
+  color: #b9d3ff;
+  display: grid; place-items: center;
+  font-size: 11.5px; font-weight: 700; letter-spacing: 0.02em;
+}
+.id-avatar.live { box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1), 0 0 16px -4px rgba(59, 130, 246, 0.7); }
+.id-text { display: grid; gap: 1px; min-width: 0; }
+.id-name { font-size: 12.5px; font-weight: 620; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.id-device { font-size: 10.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.number .number-meta { margin-top: 7px; }
+
+/* ---------- placar ---------- */
+
+.stats { background: radial-gradient(260px 120px at 0% -20%, rgba(59, 130, 246, 0.14), transparent 72%), var(--grad-card), var(--surface); }
+.score-ring { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05), 0 0 26px -6px rgba(59, 130, 246, 0.55); }
+.stat-grid .cell { background: rgba(255, 255, 255, 0.024); transition: border-color 0.15s ease, background 0.15s ease; }
+.stat-grid .cell:hover { border-color: rgba(59, 130, 246, 0.28); background: rgba(59, 130, 246, 0.06); }
+
+/* ---------- campanhas ---------- */
+
+.camp {
+  position: relative;
+  gap: 10px;
+  padding: 12px 12px 11px;
+  background: var(--grad-card), var(--surface);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.camp::before {
+  content: "";
+  position: absolute;
+  left: 0; top: 10px; bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--line);
+  opacity: 0.9;
+}
+.camp.running::before { background: linear-gradient(180deg, #60a5fa, #2563eb); }
+.camp.paused::before { background: linear-gradient(180deg, #f5b544, #b45309); }
+.camp.draft::before { background: linear-gradient(180deg, #8b5cf6, #6d28d9); }
+.camp.done::before { background: linear-gradient(180deg, #34d399, #047857); }
+
+.camp-name { font-size: 13.5px; letter-spacing: -0.2px; }
+.camp .kicker { display: inline-flex; align-items: center; gap: 5px; }
+.camp-bar { height: 5px; margin-top: 2px; background: rgba(255, 255, 255, 0.055); }
+.camp-bar i { background: linear-gradient(90deg, #2563eb, #60a5fa); box-shadow: 0 0 12px -2px rgba(59, 130, 246, 0.8); }
+.camp.done .camp-bar i { background: linear-gradient(90deg, #059669, #34d399); }
+
+.camp-stats { display: flex; align-items: baseline; gap: 12px; font-size: 10.5px; color: var(--text-3); }
+.camp-stats b { color: var(--text); font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.camp-pct { margin-left: auto; font-size: 12px; font-weight: 650; color: #b9d3ff; font-variant-numeric: tabular-nums; }
+
+.camp-tag {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px dashed rgba(59, 130, 246, 0.3);
+  background: rgba(59, 130, 246, 0.07);
+  color: #b9d3ff;
+  font-size: 10px;
+  line-height: 1.2;
+}
+
+.camp-foot { border-top: 1px solid var(--line-soft); padding-top: 8px; }
+
+/* ---------- folha de identificação ---------- */
+
+.sheet-veil {
+  position: fixed; inset: 0; z-index: 40;
+  display: flex; align-items: flex-end;
+  background: rgba(2, 4, 10, 0.62);
+  backdrop-filter: blur(3px);
+  animation: veil-in 0.16s ease both;
+}
+@keyframes veil-in { from { opacity: 0; } to { opacity: 1; } }
+
+.sheet {
+  width: 100%;
+  display: grid; gap: 10px;
+  padding: 14px 14px 16px;
+  border-radius: 22px 22px 0 0;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  background:
+    radial-gradient(320px 120px at 100% 0%, rgba(59, 130, 246, 0.16), transparent 72%),
+    var(--surface);
+  box-shadow: 0 -20px 50px -24px rgba(0, 0, 0, 0.9);
+  animation: sheet-up 0.2s ease both;
+}
+@keyframes sheet-up { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+.sheet-head { display: flex; align-items: center; gap: 8px; }
+.sheet-head .kicker { flex: none; }
+.sheet-title { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sheet-body { display: grid; gap: 1px; border: 1px solid var(--line-soft); border-radius: 14px; overflow: hidden; background: var(--line-soft); }
+.sheet-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 11px; background: var(--surface-2); }
+.sheet-key { font-size: 10.5px; color: var(--text-3); }
+.sheet-val { font-size: 11.5px; font-weight: 550; color: var(--text); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-foot { display: flex; gap: 8px; }
+.sheet-foot .btn { flex: 1; }
+
+/* ---------- range ---------- */
+
+.range {
+  width: 100%;
+  height: 22px;
+  margin-top: 8px;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+.range::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(59, 130, 246, 0.7), rgba(59, 130, 246, 0.2));
+}
+.range::-webkit-slider-thumb {
+  appearance: none;
+  width: 15px; height: 15px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid #3b82f6;
+  box-shadow: 0 0 12px -2px rgba(59, 130, 246, 0.9);
+}
+
+/* ---------- navegação ---------- */
+
+.tab.on { background: linear-gradient(180deg, rgba(59, 130, 246, 0.16), rgba(59, 130, 246, 0.06)); box-shadow: inset 0 0 0 1px rgba(59, 130, 246, 0.24); }
+.tab.on .ico { filter: drop-shadow(0 0 8px rgba(59, 130, 246, 0.65)); }
+
+/* marca nos cabeçalhos internos (assistente e login) */
+.wiz-mark, .hero-mark {
+  border: 0;
+  background: var(--grad-brand);
+  color: #fff;
+  box-shadow: 0 10px 22px -14px rgba(59, 130, 246, 0.95), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}

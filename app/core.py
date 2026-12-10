@@ -177,6 +177,9 @@ CREATE TABLE IF NOT EXISTS numbers(
   connect_action TEXT,
   connected_at TEXT,
   last_seen TEXT,
+  wa_name TEXT NOT NULL DEFAULT '',
+  wa_device TEXT NOT NULL DEFAULT '',
+  wa_wid TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS lists(
@@ -229,6 +232,7 @@ CREATE TABLE IF NOT EXISTS campaigns(
   record_audio INTEGER NOT NULL DEFAULT 1,
   status TEXT NOT NULL DEFAULT 'draft',
   post_rules TEXT NOT NULL DEFAULT '{}',
+  remarketing_campaign_id INTEGER,
   created_at TEXT NOT NULL,
   started_at TEXT,
   finished_at TEXT
@@ -313,6 +317,12 @@ MIGRATIONS = [
     ("settings", "stt_url", "TEXT NOT NULL DEFAULT ''"),
     ("settings", "stt_key", "TEXT NOT NULL DEFAULT ''"),
     ("settings", "stt_model", "TEXT NOT NULL DEFAULT 'whisper-1'"),
+    # identidade do WhatsApp Web conectado (nome do perfil, aparelho, wid)
+    ("numbers", "wa_name", "TEXT NOT NULL DEFAULT ''"),
+    ("numbers", "wa_device", "TEXT NOT NULL DEFAULT ''"),
+    ("numbers", "wa_wid", "TEXT NOT NULL DEFAULT ''"),
+    # campanha que recebe os contatos nao atendidos desta campanha
+    ("campaigns", "remarketing_campaign_id", "INTEGER"),
 ]
 
 

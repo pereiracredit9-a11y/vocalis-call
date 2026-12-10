@@ -72,6 +72,10 @@
     spark: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
     chevron: '<path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
     back: '<path d="M20 12H5l5-5m-5 5 5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+    info: '<circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 11v5.5M12 7.8v.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+    speaker: '<path d="M4 9.5h3L12 6v12L7 14.5H4a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Zm12-1.2a5 5 0 0 1 0 7.4M18.5 5.8a8.5 8.5 0 0 1 0 12.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+    copy: '<rect x="9" y="9" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15 6V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+    x: '<path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
     gear: '<path d="M4 7h8M16 7h4M4 12h3M11 12h9M4 17h9M17 17h3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="14" cy="7" r="2.1" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="12" r="2.1" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="15" cy="17" r="2.1" fill="none" stroke="currentColor" stroke-width="2"/>'
   };
 
@@ -91,7 +95,7 @@
 
   const LS_SETUP = "vocalis.setupDone";
   const LS_SETTINGS = "vocalis.settings";
-  const SETTINGS_DEFAULT = { mode: "audio", audioId: "", ringSeconds: 25, record: true };
+  const SETTINGS_DEFAULT = { mode: "audio", audioId: "", ringSeconds: 25, record: true, monitor: true, monitorLevel: 85 };
   let settings = Object.assign({}, SETTINGS_DEFAULT);
   const wizard = { step: 0, body: null, foot: null, hint: null, from: "auto" };
 
@@ -659,6 +663,34 @@
         h("div", { class: "micro", text: "Salva o áudio das duas pontas para ouvir depois no painel." })),
       h("label", { class: "switch" }, recToggle, h("i"))));
 
+    const monitorToggle = h("input", { type: "checkbox", class: "switch-input" });
+    monitorToggle.checked = settings.monitor !== false;
+    monitorToggle.addEventListener("change", () => {
+      saveSettings({ monitor: monitorToggle.checked });
+      send({ type: "monitor", on: monitorToggle.checked, level: settings.monitorLevel }).catch(() => {});
+    });
+
+    wrap.append(h("section", { class: "wiz-card row-between" },
+      h("div", null,
+        h("strong", null, "Ouvir o áudio junto"),
+        h("div", { class: "micro", text: "O áudio que o contato escuta também sai na sua caixa de som." })),
+      h("label", { class: "switch" }, monitorToggle, h("i"))));
+
+    const volRow = h("div", { class: "wiz-card" },
+      h("div", { class: "row between" },
+        h("strong", null, "Volume do monitor"),
+        h("span", { class: "micro", text: (Number(settings.monitorLevel) || 85) + "%" })),
+      h("input", { class: "range", type: "range", min: "0", max: "100", step: "5", value: String(Number(settings.monitorLevel) || 85) }));
+    const volInput = volRow.querySelector("input");
+    const volLabel = volRow.querySelector(".micro");
+    volInput.addEventListener("input", () => {
+      const level = Number(volInput.value);
+      volLabel.textContent = level + "%";
+      saveSettings({ monitorLevel: level });
+      send({ type: "monitor", on: settings.monitor !== false, level: level }).catch(() => {});
+    });
+    wrap.append(volRow);
+
     return wrap;
   }
 
@@ -666,9 +698,9 @@
     const wrap = h("div", { class: "wiz-section" });
     const checks = [
       {
-        ok: !!(S.auth.plan || S.auth.numberId) && !S.engine.blocked,
-        title: "Conta e assinatura",
-        sub: S.engine.blocked ? String(S.engine.blocked) : S.auth.plan ? "Plano " + S.auth.plan : "Conta conectada"
+        ok: !!S.auth.email && !S.engine.blocked,
+        title: "Conta conectada",
+        sub: S.engine.blocked ? String(S.engine.blocked) : (S.auth.email || "Entre na sua conta")
       },
       {
         ok: S.server,
@@ -842,8 +874,12 @@
       btnLogout);
 
     const numPhone = h("div", { class: "number-phone", text: "—" });
+    const numName = h("strong", { class: "id-name", text: "Nenhum WhatsApp conectado" });
+    const numDevice = h("span", { class: "id-device", text: "Abra o WhatsApp Web nesta máquina" });
+    const idAvatar = h("div", { class: "avatar id-avatar", text: "WA" });
     const numMeta = h("div", { class: "number-meta", text: "servidor —" });
     const numPill = h("span", { class: "pill", text: "offline" });
+    const btnId = h("button", { class: "icon-btn", type: "button", title: "Identificar o WhatsApp conectado" }, icon("info", 15));
     const qrImg = h("img", { class: "qr-img", alt: "QR do WhatsApp Web" });
     const qrHint = h("div", { class: "qr-hint", text: "" });
     const qrBox = h("div", { class: "qr", hidden: true }, qrImg, qrHint);
@@ -853,11 +889,12 @@
     const numberCard = h("section", { class: "card number" },
       h("div", { class: "card-top" },
         h("div", { class: "num-main" },
-          h("span", { class: "kicker", text: "Número" }),
-          numPhone,
-          numMeta),
-        numPill),
+          h("span", { class: "kicker", text: "WhatsApp conectado" }),
+          numPhone),
+        h("div", { class: "num-side" }, numPill, btnId)),
+      h("div", { class: "id-row" }, idAvatar, h("div", { class: "id-text" }, numName, numDevice)),
       qrBox,
+      numMeta,
       h("div", { class: "row gap" }, btnWa, btnPrep));
 
     const statsCard = h("section", { class: "card stats" },
@@ -919,13 +956,14 @@
     refs.home = {
       scoreRing, scoreGrade, todayCalls, todayAnswered, madeVal, notMadeVal,
       accName, accMail, accPlan, accLeft, btnSetup, btnLogout,
-      numPhone, numMeta, numPill, qrImg, qrHint, qrBox, btnWa, btnPrep,
+      numPhone, numMeta, numPill, numName, numDevice, idAvatar, btnId, qrImg, qrHint, qrBox, btnWa, btnPrep,
       jobCard, jobCampaign, jobPhase, recBadge, jobName, jobPhone, jobTimer, jobAudio, audioFill, btnHangup,
       lastCard, lastLabel, lastPhone, lastPill, lastMeta, logList, btnProbe, footVersion
     };
 
     btnWa.addEventListener("click", () => act("openWa"));
     btnPrep.addEventListener("click", () => act("prepare"));
+    btnId.addEventListener("click", () => openIdentity());
     btnHangup.addEventListener("click", () => act("hangup"));
     btnProbe.addEventListener("click", () => refresh());
     btnSetup.addEventListener("click", () => renderWizard(0, "home"));
@@ -951,10 +989,14 @@
     R.accLeft.className = "pill";
 
     R.numPhone.textContent = wa.phone ? fmtPhone(wa.phone) : "Nenhum número conectado";
+    R.numName.textContent = wa.name || (wa.phone ? "WhatsApp Web conectado" : "Nenhum WhatsApp conectado");
+    R.numDevice.textContent = wa.device || (wa.phase === "open" ? "WhatsApp Web nesta máquina" : "Abra o WhatsApp Web nesta máquina");
+    R.idAvatar.textContent = initials(wa.name);
+    R.idAvatar.classList.toggle("live", statusKey === "open");
     R.numPill.textContent = st;
     R.numPill.className = "pill " + (statusKey === "open" ? "ok" : statusKey === "qr" ? "warn" : statusKey === "blocked" ? "bad" : "muted");
     const server = snapshot.serverOnline ? "servidor ok · " + fmtAgo(engine.lastHeartbeatAt) : "sem heartbeat";
-    R.numMeta.textContent = (auth.apiUrl ? auth.apiUrl.replace(/^https?:\/\//, "") : "") + " · " + server;
+    R.numMeta.textContent = (auth.apiUrl ? auth.apiUrl.replace(/^https?:\/\//, "") : "servidor —") + " · " + server;
 
     const qr = wa.phase === "qr" && typeof wa.qr === "string" && wa.qr.startsWith("data:image");
     R.qrBox.hidden = !qr;
@@ -1020,6 +1062,50 @@
 
     renderLog(snapshot.log || []);
     R.footVersion.textContent = "Vocalis Call v" + (snapshot.version || "1.0.0") + " · " + (auth.plan || "extensão");
+  }
+
+  function openSheet(title, rows, actions) {
+    const close = () => overlay.remove();
+    const overlay = h("div", { class: "sheet-veil", onClick: (event) => { if (event.target === overlay) close(); } },
+      h("div", { class: "sheet", role: "dialog", "aria-label": title },
+        h("div", { class: "sheet-head" },
+          h("span", { class: "kicker", text: "Identificação" }),
+          h("strong", { class: "sheet-title", text: title }),
+          h("button", { class: "icon-btn", type: "button", title: "Fechar", onClick: close }, icon("x", 15))),
+        h("div", { class: "sheet-body" },
+          rows.map(([label, value]) => h("div", { class: "sheet-row" },
+            h("span", { class: "sheet-key", text: label }),
+            h("span", { class: "sheet-val", text: value || "—" })))),
+        actions ? h("div", { class: "sheet-foot" }, actions) : null));
+    app.append(overlay);
+    return close;
+  }
+
+  function openIdentity() {
+    if (!snap) return;
+    const auth = snap.auth || {};
+    const wa = snap.wa || {};
+    const engine = snap.engine || {};
+    const statusKey = wa.phase === "open" && !wa.wppReady ? "connecting" : (wa.phase || "no_tab");
+    const close = openSheet(
+      wa.name || (wa.phone ? fmtPhone(wa.phone) : "WhatsApp Web"),
+      [
+        ["Número conectado", wa.phone ? fmtPhone(wa.phone) : "Nenhum número conectado"],
+        ["Nome do perfil", wa.name || "Não informado pelo WhatsApp"],
+        ["Aparelho", wa.device || "Não identificado"],
+        ["Identificador (wid)", wa.wid || "Sem wid"],
+        ["Status", STATUS_LABEL[statusKey] || statusKey],
+        ["Aba", wa.tabId != null ? "aba " + wa.tabId + " do Chrome" : "nenhuma aba do WhatsApp Web"],
+        ["Servidor", auth.apiUrl || "—"],
+        ["Conta", auth.email || "—"],
+        ["Heartbeat", engine.lastHeartbeatAt ? fmtAgo(engine.lastHeartbeatAt) : "sem contato"]
+      ],
+      h("div", { class: "row gap" },
+        h("button", { class: "btn primary sm", type: "button", onClick: () => { close(); act("openWa"); } },
+          icon("external", 14), h("span", { class: "btn-label", text: "Ver WhatsApp Web" })),
+        h("button", { class: "btn ghost sm", type: "button", onClick: () => { close(); refresh(); } },
+          icon("refresh", 14), h("span", { class: "btn-label", text: "Atualizar" })))
+    );
   }
 
   function renderLog(entries) {
@@ -1310,23 +1396,30 @@
       const stats = campaign.stats || {};
       const total = Number(stats.total) || 0;
       const done = Number(stats.done) || 0;
+      const answered = Number(stats.answered) || 0;
       const pct = total ? Math.round((done / total) * 100) : 0;
       const status = campaign.status || "draft";
       const kind = campaign.kind === "live" ? "Ao vivo" : "Áudio";
       const pillKind = status === "running" ? "ok" : status === "paused" ? "warn" : status === "done" ? "muted" : "info";
       const action = status === "running" ? "pause" : status === "paused" ? "resume" : status === "draft" ? "start" : "";
       const actionLabel = action === "pause" ? "Pausar" : action === "resume" ? "Retomar" : action === "start" ? "Iniciar" : "";
-      return h("article", { class: "camp" },
+      return h("article", { class: "camp " + (status || "draft") },
         h("div", { class: "card-top" },
           h("div", { class: "camp-id" },
-            h("span", { class: "kicker", text: kind }),
+            h("span", { class: "kicker" }, icon(status === "running" ? "mega" : "speaker", 11), kind),
             h("strong", { class: "camp-name", text: campaign.name || "Campanha" }),
             h("span", { class: "micro", text: (campaign.list_name || "") + (campaign.audio_name ? " · " + campaign.audio_name : "") })),
           pill(status === "running" ? "Em andamento" : status === "paused" ? "Pausada" : status === "draft" ? "Rascunho" : "Concluída", pillKind)),
         h("div", { class: "camp-bar" }, h("i", { style: "width:" + pct + "%" })),
+        h("div", { class: "camp-stats" },
+          h("span", null, h("b", { text: String(done) }), " de " + total),
+          h("span", null, h("b", { text: String(answered) }), " atenderam"),
+          h("span", { class: "camp-pct", text: pct + "%" })),
+        campaign.remarketing_campaign_id
+          ? h("div", { class: "camp-tag" }, icon("refresh", 11), "Não atendidos vão para " + (campaign.remarketing_name || "remarketing"))
+          : null,
         h("div", { class: "camp-foot" },
-          h("span", { class: "micro", text: done + " de " + total + " ligações" }),
-          h("span", { class: "micro", text: pct + "%" }),
+          h("span", { class: "micro", text: campaign.status === "done" ? "Fila encerrada" : total ? total - done + " na fila" : "Sem contatos na fila" }),
           action ? h("button", { class: "btn sm ghost", type: "button", text: actionLabel, onClick: () => campaignAction(campaign.id, action) }) : null));
     }));
   }

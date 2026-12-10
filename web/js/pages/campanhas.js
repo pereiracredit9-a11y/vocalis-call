@@ -332,7 +332,10 @@ export async function render(view, ctx) {
         h("span", null, campaign.daily_cap ? `Limite ${campaign.daily_cap}/dia` : "Sem limite diario"),
         h("span", null, `Toque ${fmt.dur(campaign.ring_ms)}`),
         h("span", { class: campaign.record_audio ? "rec-on" : "" },
-          campaign.record_audio ? "Grava as ligacoes" : "Sem gravacao")),
+          campaign.record_audio ? "Grava as ligacoes" : "Sem gravacao"),
+        campaign.remarketing_campaign_id
+          ? h("span", { class: "rec-on" }, `Nao atendidos vao para ${campaign.remarketing_name || "remarketing"}`)
+          : null),
       jobs.length
         ? h("div", { class: "card", style: { background: "var(--surface-2)" } },
             h("div", { class: "table-wrap" },
@@ -355,13 +358,14 @@ export async function render(view, ctx) {
   // ---------------------------------------------------------------- nova campanha
   async function openCreate() {
     const settled = await Promise.allSettled([
-      get("/app/lists"), get("/app/audios"), get("/app/numbers"),
+      get("/app/lists"), get("/app/audios"), get("/app/numbers"), get("/app/campaigns"),
     ]);
     const pick = (index, key) => (settled[index].status === "fulfilled"
       ? (settled[index].value[key] || []) : []);
     const lists = pick(0, "lists");
     const audios = pick(1, "audios");
     const numbers = pick(2, "numbers");
+    const campaigns = pick(3, "campaigns");
 
     let kind = "audio";
 
@@ -408,6 +412,15 @@ export async function render(view, ctx) {
     const dailyCap = h("input", { class: "input", type: "number", min: "0", value: "0" });
     const retry = h("input", { type: "checkbox", checked: true });
 
+    const remarkSelect = h("select", { class: "select" },
+      h("option", { value: "" }, "Nada - so fica no relatorio"),
+      h("option", { value: "new" }, "Criar campanha de remarketing"),
+      campaigns
+        .filter((item) => item.status !== "done")
+        .map((item) => h("option", { value: String(item.id) }, item.name)));
+    const remarkField = field("Contatos nao atendidos vao para", remarkSelect,
+      "Quem nao atender entra na fila dessa campanha automaticamente.");
+
     const recordAudio = h("input", { type: "checkbox", checked: true });
     const recordSwitch = h("label", { class: "sw" },
       h("span", { class: "sw-icon", html: icon("mic", 16) }),
@@ -449,6 +462,7 @@ export async function render(view, ctx) {
     const audienceSection = section("2. Para quem e de onde", [
       listField,
       field("Numero que disca", numberSelect, "Vazio deixa o worker escolher entre os numeros conectados."),
+      remarkField,
     ]);
     const rhythmSection = section("3. Ritmo e janela", [
       h("div", { class: "field" }, h("label", null, "Tempo de toque: ", ringOut), ring,
@@ -519,7 +533,8 @@ export async function render(view, ctx) {
         const text = ruleInputs[key].value.trim();
         if (text) rules[key] = text;
       });
-      return {
+      const remark = remarkSelect.value;
+      const payloadData = {
         name: nameInput.value.trim(),
         kind,
         list_id: Number(listSelect.value) || null,
@@ -535,7 +550,10 @@ export async function render(view, ctx) {
         retry_no_answer: retry.checked ? 1 : 0,
         record_audio: recordAudio.checked ? 1 : 0,
         post_rules: rules,
+        remarketing_campaign_id: remark && remark !== "new" ? Number(remark) : null,
+        remarketing_mode: remark === "new" ? "new" : "",
       };
+      return payloadData;
     }
 
     const modalRef = modal({

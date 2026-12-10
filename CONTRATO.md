@@ -100,7 +100,8 @@ Sem provedor configurado: gera WAV sintetico com `core.generate_tone_wav` (modo 
 ```
 GET    /api/app/campaigns -> {campaigns:[{...,stats:{total,queued,done,answered,listened}}]}
 POST   /api/app/campaigns {name,kind,list_id,audio_id,number_id,ring_ms,interval_min,interval_max,
-                           window_start,window_end,days:[1..7],daily_cap,retry_no_answer,post_rules:{}} -> {campaign}
+                           window_start,window_end,days:[1..7],daily_cap,retry_no_answer,post_rules:{},
+                           remarketing_campaign_id,remarketing_mode:"new"} -> {campaign}
 GET    /api/app/campaigns/<id> -> {campaign,stats,jobs:[{id,contact:{name,phone},status,result,ring_ms,listened_ms,ended_at}]}
 PATCH  /api/app/campaigns/<id>
 POST   /api/app/campaigns/<id>/start|pause|resume|stop -> {campaign}
@@ -110,12 +111,14 @@ GET    /api/app/campaigns/<id>/export.csv -> text/csv
 `start` materializa os jobs da lista (status `queued`, `position`), seta `running` e `started_at`.
 `post_rules` = `{"listened":"texto","partial":"...","no_answer":"...","busy":"...","answered":"..."}`;
 texto aceita `{nome}`, `{telefone}` e variaveis do contato.
+`remarketing_campaign_id` manda quem nao atender (`no_answer`/`busy`) para a fila dessa campanha;
+`remarketing_mode:"new"` cria essa campanha na hora, com a mesma lista, audio e numero.
 
 ### worker (agent B) — `app/worker_api.py`
 Publicas (sem cookie; autenticam por token de sessao do usuario).
 ```
 POST /api/extension/login {email,password,install_id,browser,version} -> {token,number_id,user:{id,email,name},license:{extension,calls_left}}
-POST /api/internal/worker/heartbeat {worker_id,kind,version,capacity,numbers:[{id,status,qr,phone,error}]}
+POST /api/internal/worker/heartbeat {worker_id,kind,version,capacity,numbers:[{id,status,qr,phone,name,device,wid,error}]}
      -> {numbers:[{id,action}],numbers_state:[...]}; atualiza numbers (status/qr/last_seen) e entrega acoes pendentes
 POST /api/internal/worker/claim {worker_id,number_ids} -> {job}
 POST /api/internal/worker/jobs/<id>/state {phase,answeredAt,audioMs,audioPosMs,result,tick} -> {hangup}

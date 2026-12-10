@@ -504,6 +504,9 @@ async function probeWa() {
     phase: phase,
     qr: phase === "qr" && isImageData(dom.qr) ? dom.qr : null,
     phone: (page && page.phone) || null,
+    name: (page && page.name) || null,
+    device: (page && page.device) || null,
+    wid: (page && page.wid) || null,
     wppReady: phase === "open" && !!(page && page.ready),
     canCall: !!(page && page.canCall),
     mic: (page && page.mic) || "unknown",
@@ -535,6 +538,9 @@ function numberState(wa) {
     status: status,
     qr: status === "qr" ? wa.qr || null : null,
     phone: wa.phone || null,
+    name: wa.name || null,
+    device: wa.device || null,
+    wid: wa.wid || null,
     error: error
   };
 }
@@ -568,6 +574,9 @@ async function heartbeat(wa) {
         status: st.status,
         qr: st.qr,
         phone: st.phone,
+        name: st.name,
+        device: st.device,
+        wid: st.wid,
         error: st.error
       }
     ]
@@ -839,6 +848,7 @@ async function startJob(job) {
 
     const audioDataUrl = !job.live && job.audio && job.audio.url ? await fetchAudioDataUrl(job.audio) : "";
     const chatId = job.chat_id || contact.phone || null;
+    const prefs = (await localGet("vocalis.settings")) || {};
 
     await chrome.tabs.sendMessage(tab.id, {
       type: "call",
@@ -850,7 +860,10 @@ async function startJob(job) {
         live: job.live === true,
         checkExists: true,
         isVideo: false,
-        record: job.record === true
+        record: job.record === true,
+        // ouvir junto: o áudio da campanha também toca no computador
+        monitor: prefs.monitor !== false,
+        monitorLevel: Number(prefs.monitorLevel) || 0.85
       }
     });
   } catch (err) {
@@ -1350,6 +1363,20 @@ async function handlePanelMessage(msg) {
     case "hangup":
       await requestHangup();
       return { ok: true };
+    case "monitor": {
+      // liga/desliga o áudio na caixa de som durante a ligação atual
+      const level = msg.on === false ? 0 : clampInt(msg.level, 0, 100) / 100 || 0.85;
+      const prefs = (await localGet("vocalis.settings")) || {};
+      await chrome.storage.local.set({
+        "vocalis.settings": Object.assign({}, prefs, { monitor: msg.on !== false })
+      });
+      try {
+        await sendPage("setMonitor", [level]);
+      } catch (err) {
+        /* sem ligação em andamento: vale na próxima */
+      }
+      return { ok: true, level: level };
+    }
     case "prepare":
       return prepareWa();
     case "probe":

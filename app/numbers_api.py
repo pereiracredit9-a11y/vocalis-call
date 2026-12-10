@@ -20,6 +20,10 @@ def number_public(row: dict) -> dict:
         "qr": row["qr"],
         "connected_at": row["connected_at"],
         "last_seen": row["last_seen"],
+        # identidade do WhatsApp Web que esta nesta maquina
+        "wa_name": row.get("wa_name") or "",
+        "wa_device": row.get("wa_device") or "",
+        "wa_wid": row.get("wa_wid") or "",
     }
 
 

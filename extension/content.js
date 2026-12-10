@@ -181,7 +181,7 @@
     const call = document.createElement("span");
     call.textContent = "Ativar →";
     call.style.fontWeight = "700";
-    call.style.color = "#2ee6a8";
+    call.style.color = "#8ab4ff";
 
     button.append(title, label, call);
     Object.assign(button.style, {
@@ -194,13 +194,13 @@
       alignItems: "center",
       gap: "12px",
       padding: "10px 16px",
-      borderRadius: "12px",
-      border: "1px solid rgba(46,230,168,.5)",
-      background: "#0b1411",
-      color: "#e9fbf4",
+      borderRadius: "14px",
+      border: "1px solid rgba(59, 130, 246, 0.5)",
+      background: "linear-gradient(180deg, #0d1524, #080d16)",
+      color: "#eaf1ff",
       cursor: "pointer",
-      font: "500 14px/1.3 system-ui, -apple-system, Segoe UI, Roboto, sans-serif",
-      boxShadow: "0 14px 34px rgba(0,0,0,.5)"
+      font: "500 14px/1.3 Inter, Sora, system-ui, -apple-system, Segoe UI, Roboto, sans-serif",
+      boxShadow: "0 14px 34px rgba(0,0,0,.55), 0 0 24px -12px rgba(59, 130, 246, .8)"
     });
 
     button.addEventListener("click", () => {

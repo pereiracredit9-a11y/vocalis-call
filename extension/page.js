@@ -26,6 +26,27 @@
 
   let activeCall = null;
   let sharedContext = null;
+  // Monitor local: o áudio da campanha também sai na caixa de som de quem
+  // está operando, para conferir o que o contato está ouvindo.
+  let monitorLevel = 0;
+  let monitorNode = null;
+
+  function setMonitorLevel(value) {
+    const level = Math.min(1, Math.max(0, Number(value) || 0));
+    monitorLevel = level;
+    if (monitorNode) {
+      try {
+        monitorNode.gain.setTargetAtTime(level, monitorNode.context.currentTime, 0.02);
+      } catch (err) {
+        try {
+          monitorNode.gain.value = level;
+        } catch (err2) {
+          /* nó já desconectado */
+        }
+      }
+    }
+    return monitorLevel;
+  }
 
   function post(msg) {
     window.postMessage(Object.assign({ __vocalis: true, dir: "toContent" }, msg), ORIGIN);
@@ -34,6 +55,69 @@
   /* ---------------------------------------------------------------- *
    * estado do motor
    * ---------------------------------------------------------------- */
+
+  function plainName(value) {
+    if (!value) return null;
+    if (typeof value === "string") return value.trim() || null;
+    if (typeof value === "object") {
+      const text = value.pushname || value.name || value._serialized || value.user;
+      return typeof text === "string" && text.trim() ? text.trim() : null;
+    }
+    return null;
+  }
+
+  function deviceLabel() {
+    const ua = navigator.userAgent || "";
+    let browser = "Navegador";
+    if (/Edg\//.test(ua)) browser = "Edge";
+    else if (/OPR\//.test(ua)) browser = "Opera";
+    else if (/Brave/i.test(ua)) browser = "Brave";
+    else if (/Chrome\//.test(ua)) browser = "Chrome";
+    else if (/Firefox\//.test(ua)) browser = "Firefox";
+    else if (/Safari\//.test(ua)) browser = "Safari";
+
+    let os = "";
+    if (/Windows/.test(ua)) os = "Windows";
+    else if (/Mac OS X/.test(ua)) os = "macOS";
+    else if (/Android/.test(ua)) os = "Android";
+    else if (/iPhone|iPad|iPod/.test(ua)) os = "iOS";
+    else if (/Linux/.test(ua)) os = "Linux";
+
+    return os ? browser + " · " + os : browser;
+  }
+
+  /** Quem esta conectado nesta aba: nome do perfil, aparelho e wid. */
+  function waIdentity() {
+    const W = window.WPP;
+    const out = { name: null, device: deviceLabel(), wid: null };
+    if (!W) return out;
+
+    try {
+      const C = W.whatsapp && W.whatsapp.Store && W.whatsapp.Store.Conn;
+      if (C) {
+        out.name = plainName(C.pushname) || plainName(C.displayName);
+        const wid = C.wid;
+        out.wid = wid ? (typeof wid === "string" ? wid : wid._serialized || null) : null;
+        if (C.platform) {
+          const platform = String(C.platform);
+          out.device = platform + " · " + out.device;
+        }
+      }
+    } catch (err) {
+      /* store indisponivel nesta versao */
+    }
+
+    if (!out.name) {
+      try {
+        if (W.profile && typeof W.profile.getMyProfileName === "function") {
+          out.name = plainName(W.profile.getMyProfileName());
+        }
+      } catch (err) {
+        /* ignora */
+      }
+    }
+    return out;
+  }
 
   async function micPermission() {
     try {
@@ -382,9 +466,9 @@
 
     source.connect(dest);
 
-    // Monitor mudo: o áudio é para o contato, não para a caixa de som.
+    // Monitor local: ganho controlado pelo painel lateral ("ouvir junto").
     const monitor = ctx.createGain();
-    monitor.gain.setValueAtTime(0, ctx.currentTime);
+    monitor.gain.setValueAtTime(monitorLevel, ctx.currentTime);
     source.connect(monitor);
     monitor.connect(ctx.destination);
 
@@ -478,6 +562,8 @@
     const ringLimit = clamp(Number(o.ringMs) || 25000, 3000, 120000);
     const maxCallMs = clamp(Number(o.maxCallMs) || 600000, 10000, 1800000);
     const wantsRecording = o.record === true;
+    // "Ouvir junto": o áudio que o contato recebe também toca no computador.
+    setMonitorLevel(o.monitor === false ? 0 : clamp(Number(o.monitorLevel) || 0.85, 0, 1));
 
     const call = { hangup: false };
     activeCall = call;
@@ -709,6 +795,7 @@
             /* nó já desconectado */
           }
         }
+        if (monitorNode === monitor) monitorNode = null;
       }
 
       try {
@@ -761,6 +848,7 @@
           dest = graph.dest;
           source = graph.source;
           monitor = graph.monitor;
+          monitorNode = monitor;
           node = graph.node;
 
           const media = navigator.mediaDevices;
@@ -870,6 +958,8 @@
         return await requestMic();
       case "resumeAudio":
         return await resumeAudio();
+      case "setMonitor":
+        return setMonitorLevel(Array.isArray(args) ? args[0] : args);
       case "probeCalling":
         return await probeCalling();
       default:

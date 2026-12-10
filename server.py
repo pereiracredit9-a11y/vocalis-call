@@ -24,6 +24,7 @@ from app import core  # noqa: E402
 
 # Modulos de API. Falha de import nao derruba o servidor: reporta no boot.
 API_MODULES = [
+    "health_api",
     "auth_api",
     "billing_api",
     "numbers_api",
@@ -206,17 +207,29 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else int(os.environ.get("LIGZAP_PORT", "8787"))
+    # Em hospedagem o processo precisa ouvir fora do loopback e na porta
+    # que a plataforma injeta (PORT). Localmente continua 127.0.0.1:8787.
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else int(
+        os.environ.get("PORT") or os.environ.get("LIGZAP_PORT") or "8787"
+    )
+    host = os.environ.get("LIGZAP_HOST") or "127.0.0.1"
+
     core.init_db()
-    print("LigZap Clone")
+    print("Vocalis Call")
     print(f"  banco: {core.DB_PATH}")
     load_modules()
     if LOAD_ERRORS:
         print(f"  modulos com erro: {', '.join(LOAD_ERRORS)}")
     print(f"  rotas: {len(core.ROUTES)}")
-    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+
+    if (os.environ.get("LIGZAP_ENV") or "").lower() == "production" and not os.environ.get("LIGZAP_SECRET"):
+        print("  AVISO: LIGZAP_SECRET nao definido. Sessoes usam a chave padrao — defina uma aleatoria.")
+
+    srv = ThreadingHTTPServer((host, port), Handler)
     srv.daemon_threads = True
-    print(f"  painel: http://127.0.0.1:{port}/")
+    shown = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+    print(f"  ouvindo: {host}:{port}")
+    print(f"  painel: http://{shown}:{port}/")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
