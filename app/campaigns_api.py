@@ -42,6 +42,8 @@ EDITABLE = (
     "remarketing_campaign_id",
     "single_call",
     "single_contact_id",
+    # aceito como apelido por sessoes antigas (nao e coluna)
+    "contact_id",
 )
 DEFAULTS = {
     "name": "",
@@ -207,16 +209,10 @@ def _prepare(body: dict, user_id: int, existing: dict | None = None) -> dict:
             _bad("Uma campanha nao pode enviar os nao atendidos para ela mesma", "invalid_remarketing")
 
     single_call = 1 if _as_int(base.get("single_call"), 0) else 0
-    single_contact = _as_int(base.get("single_contact_id")) or None
+    # sessoes 1.0.6 mandavam "contact_id"; aceita os dois nomes
+    single_contact = _as_int(base.get("single_contact_id") or base.get("contact_id")) or None
     if single_contact:
         _require_owner("contacts", single_contact, user_id, "Contato da ligacao")
-    if single_call and not single_contact:
-        # sessoes antigas nao mandam o contato: usa o ultimo da lista
-        last = core.q1(
-            "SELECT id FROM contacts WHERE user_id=? AND list_id=? ORDER BY id DESC LIMIT 1",
-            (user_id, list_id),
-        )
-        single_contact = int(last["id"]) if last else None
     if single_call:
         retry = 0
 
@@ -541,17 +537,16 @@ def start_campaign(ctx):
             if int(camp.get("single_call") or 0):
                 # ligacao avulsa disca UM contato, nunca a lista "Avulsos" inteira
                 target_id = camp.get("single_contact_id")
-                if target_id:
-                    contacts = core.q(
-                        "SELECT id FROM contacts WHERE user_id=? AND id=?",
-                        (ctx.user_id, int(target_id)),
+                if not target_id:
+                    raise core.HttpError(
+                        400,
+                        "Ligacao avulsa sem contato definido. Atualize a extensao e tente de novo.",
+                        "missing_contact",
                     )
-                else:
-                    contacts = core.q(
-                        "SELECT id FROM contacts WHERE user_id=? AND list_id=?"
-                        " ORDER BY id DESC LIMIT 1",
-                        (ctx.user_id, camp["list_id"]),
-                    )
+                contacts = core.q(
+                    "SELECT id FROM contacts WHERE user_id=? AND id=?",
+                    (ctx.user_id, int(target_id)),
+                )
                 # a mesma pessoa nao pode estar em duas avulsas ao mesmo tempo
                 core.ex(
                     "UPDATE jobs SET status='skipped', result='skipped', ended_at=?,"
