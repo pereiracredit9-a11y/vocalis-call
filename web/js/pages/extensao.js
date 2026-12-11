@@ -82,6 +82,8 @@ export async function render(view) {
             "Este e o mesmo endereco do painel. Se voce trocar de servidor, baixe a extensao de novo por aqui.")),
       )),
 
+    noteHost,
+
     h("div", { class: "grid c2", style: { alignItems: "start" } },
       h("section", { class: "card" },
         h("div", { class: "card-body stack" },
@@ -131,9 +133,10 @@ export async function render(view) {
           h("div", { class: "card-body stack", style: { gap: "6px" } },
             h("b", null, "Onde os dados ficam guardados"),
             h("div", { class: "dim", style: { fontSize: "12.5px", lineHeight: "1.55" } },
-              "Este endereco roda no Vercel, que nao mantem arquivos entre reinicios: contas, audios e PDFs ",
-              "podem voltar ao estado inicial. Para guardar tudo de forma permanente, rode o server.py numa maquina ",
-              "com disco e baixe a extensao por esse endereco - ela passa a mandar os dados para o servidor certo."))));
+              "Este endereco roda no Vercel: ele nao mantem arquivos entre reinicios. Contatos importados, ",
+              "ligacoes e historico podem sumir quando a instancia reinicia. Para guardar tudo de forma ",
+              "permanente, rode o server.py numa maquina com disco (ou numa hospedagem com volume) e baixe ",
+              "a extensao por esse endereco - ela passa a mandar os dados para o servidor certo."))));
     } else {
       noteHost.replaceChildren();
     }

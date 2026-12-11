@@ -857,6 +857,54 @@ async function reportInbound(logId, ok, error) {
 }
 
 /* ------------------------------------------------------------------ *
+ * mensagens pos-ligacao (outbox vindo das post_rules da campanha)
+ * ------------------------------------------------------------------ */
+
+let outboxBusy = false;
+
+async function flushOutbox(wa) {
+  if (outboxBusy) return;
+  if (!canWork(wa)) return;
+  if (await getJob()) return;
+  const auth = await getAuth();
+  if (!auth || !auth.numberId) return;
+  const engine = await getEngine();
+  if (engine.blocked || engine.paused) return;
+
+  const tab = await findWaTab();
+  if (!tab || tab.id == null) return;
+
+  outboxBusy = true;
+  try {
+    const res = await api("/api/internal/worker/outbox/claim", { worker_id: await workerId() });
+    const list = (res && res.messages) || [];
+    for (const item of list) {
+      const target = item.chat_id || item.phone;
+      try {
+        if (!target) throw new Error("Mensagem sem telefone de destino.");
+        const chatId = String(target).includes("@") ? String(target) : String(target) + "@c.us";
+        const answer = await chrome.tabs.sendMessage(tab.id, {
+          type: "page",
+          method: "sendReply",
+          args: [{ chatId: chatId, text: item.text }]
+        });
+        if (!answer || answer.ok === false) throw new Error((answer && answer.error) || "O WhatsApp nao confirmou o envio.");
+        await api("/api/internal/worker/outbox/" + item.id + "/result", { ok: true });
+        await addLog("Mensagem pos-ligacao enviada para " + String(target).split("@")[0] + ".", "ok");
+      } catch (err) {
+        const message = (err && err.message) || String(err);
+        await api("/api/internal/worker/outbox/" + item.id + "/result", { ok: false, error: message }).catch(() => {});
+        await addLog("Falha na mensagem pos-ligacao: " + message, "warn");
+      }
+    }
+  } catch (err) {
+    /* sem rede: tenta no proximo tick */
+  } finally {
+    outboxBusy = false;
+  }
+}
+
+/* ------------------------------------------------------------------ *
  * resultados
  * ------------------------------------------------------------------ */
 
@@ -1170,6 +1218,7 @@ async function tick() {
     await flushPendingState();
     await guardJob(wa);
     await maybeClaim(wa);
+    await flushOutbox(wa);
   } catch (err) {
     console.warn("[vocalis] tick", err);
   } finally {

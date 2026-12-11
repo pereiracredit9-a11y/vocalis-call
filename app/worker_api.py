@@ -247,6 +247,76 @@ def extension_login(ctx):
 
 
 # ---------------------------------------------------------------------------
+# mensagens pos-ligacao (outbox)
+# ---------------------------------------------------------------------------
+@core.post(r"/api/internal/worker/outbox/claim", login=False)
+def outbox_claim(ctx):
+    user = _auth(ctx)
+    now = core.now_iso()
+    stale = (
+        _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(minutes=5)
+    ).replace(microsecond=0).isoformat()
+
+    with core.tx():
+        core.ex(
+            "UPDATE outbox SET status='pending', claimed_at=NULL"
+            " WHERE user_id=? AND status='sending' AND claimed_at IS NOT NULL AND claimed_at<?",
+            (user["id"], stale),
+        )
+        rows = core.q(
+            """
+            SELECT o.id, o.phone, o.text, o.job_id,
+                   (SELECT j.chat_id FROM jobs j WHERE j.id=o.job_id) AS chat_id
+              FROM outbox o
+             WHERE o.user_id=? AND o.status='pending'
+             ORDER BY o.id LIMIT 10
+            """,
+            (user["id"],),
+        )
+        messages = []
+        for row in rows:
+            core.ex(
+                "UPDATE outbox SET status='sending', claimed_at=?, attempts=attempts+1"
+                " WHERE id=? AND status='pending'",
+                (now, row["id"]),
+            )
+            messages.append({
+                "id": row["id"],
+                "phone": core.normalize_phone(row["phone"] or ""),
+                "chat_id": row.get("chat_id") or "",
+                "text": row["text"] or "",
+                "job_id": row.get("job_id"),
+            })
+    return 200, {"messages": messages}
+
+
+@core.post(r"/api/internal/worker/outbox/(?P<id>\d+)/result", login=False)
+def outbox_result(ctx):
+    user = _auth(ctx)
+    body = ctx.body or {}
+    oid = int(ctx.path_params["id"])
+    row = core.q1("SELECT * FROM outbox WHERE id=? AND user_id=?", (oid, user["id"]))
+    if not row:
+        return 200, {"ok": False, "reason": "not_found"}
+
+    ok = bool(body.get("ok"))
+    error = "" if ok else str(body.get("error") or "Falha no envio")[:240]
+    core.ex(
+        "UPDATE outbox SET status=?, error=?, sent_at=? WHERE id=?",
+        ("sent" if ok else "failed", error, core.now_iso(), oid),
+    )
+    if not ok:
+        core.log_event(
+            user["id"],
+            "outbox_failed",
+            f"Mensagem pos-ligacao nao saiu: {error}",
+            job_id=row.get("job_id"),
+            phone=row.get("phone"),
+        )
+    return 200, {"ok": True, "id": oid, "status": "sent" if ok else "failed"}
+
+
+# ---------------------------------------------------------------------------
 # heartbeat
 # ---------------------------------------------------------------------------
 @core.post(r"/api/internal/worker/heartbeat", login=False)

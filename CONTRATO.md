@@ -113,6 +113,8 @@ POST   /api/app/autoreply  {enabled,text,audio_id,document_id,delay_seconds,repe
 POST   /api/internal/worker/inbound {chat_id,phone} -> {reply:{log_id,contact_id,name,text,delay_ms,audio,document}}
                                                     ou {reply:null,reason}
 POST   /api/internal/worker/inbound-result {log_id,ok,error} -> {ok,status}
+POST   /api/internal/worker/outbox/claim {worker_id} -> {messages:[{id,phone,chat_id,text,job_id}]}
+POST   /api/internal/worker/outbox/<id>/result {ok,error} -> {ok,id,status}
 POST   /api/app/autoreply/test {phone|chat_id} -> {would_reply,reason,message,contact,called}
 GET    /api/app/extension/info -> {version,server_url,download_url,persistent_disk,numbers:[...]}
 GET    /api/app/extension/download -> application/zip (config.js com o endereco do painel)
