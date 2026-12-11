@@ -888,6 +888,67 @@ async function reportInbound(logId, ok, error) {
 }
 
 /* ------------------------------------------------------------------ *
+ * mensagem rapida manual: manda o audio configurado na conversa aberta
+ * ------------------------------------------------------------------ */
+
+async function quickReplyInfo() {
+  try {
+    const cfg = await apiGet("/api/app/autoreply");
+    const audio = cfg && cfg.audio;
+    return {
+      ok: true,
+      audio: audio && audio.url ? String(audio.name || "Audio") : ""
+    };
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || "Sem resposta do servidor." };
+  }
+}
+
+async function sendQuickAudio() {
+  try {
+    const cfg = await apiGet("/api/app/autoreply");
+    const audio = cfg && cfg.audio;
+    if (!audio || !audio.url) {
+      return { ok: false, error: "Nenhum audio configurado em Responder." };
+    }
+    const tab = await findWaTab();
+    if (!tab || tab.id == null) {
+      return { ok: false, error: "Abra o WhatsApp Web nesta maquina." };
+    }
+    const current = await chrome.tabs.sendMessage(tab.id, {
+      type: "page",
+      method: "activeChat",
+      args: []
+    });
+    const chatId = current && current.ok ? current.data : null;
+    if (!chatId) {
+      return { ok: false, error: "Abra a conversa de quem voce quer responder." };
+    }
+    const dataUrl = await fetchAudioDataUrl(audio);
+    const answer = await chrome.tabs.sendMessage(tab.id, {
+      type: "page",
+      method: "sendReply",
+      args: [{
+        chatId: chatId,
+        text: "",
+        delayMs: 0,
+        audio: Object.assign({}, audio, { dataUrl: dataUrl }),
+        document: null
+      }]
+    });
+    if (!answer || answer.ok === false) {
+      throw new Error((answer && answer.error) || "O WhatsApp nao confirmou o envio.");
+    }
+    await addLog("Audio enviado para " + chatId.split("@")[0] + ".", "ok");
+    return { ok: true, sent: (answer.data && answer.data.sent) || [] };
+  } catch (err) {
+    const message = (err && err.message) || String(err);
+    await addLog("Falha ao enviar o audio: " + message, "warn");
+    return { ok: false, error: message };
+  }
+}
+
+/* ------------------------------------------------------------------ *
  * mensagens pos-ligacao (outbox vindo das post_rules da campanha)
  * ------------------------------------------------------------------ */
 
@@ -1568,6 +1629,10 @@ async function handlePanelMessage(msg) {
       return { ok: true };
     case "inbound":
       return handleInbound(msg);
+    case "quickInfo":
+      return quickReplyInfo();
+    case "quickAudio":
+      return sendQuickAudio();
     case "uploadDoc":
       return uploadDocMessage(msg);
     case "monitor": {

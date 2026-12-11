@@ -1101,24 +1101,30 @@
     }
 
     const contact = (live && live.contact) || job.contact || {};
-    const campaign = (live && live.campaign) || job.campaign || null;
+    const campaign = job.campaign || (live && live.campaign) || null;
     const phase = (live && live.phase) || "dialing";
-    const phone = contact.phone ? fmtPhone(contact.phone) : "";
+    const single = !!(campaign && campaign.single_call);
+    const rawPhone = contact.phone || (job.contact && job.contact.phone) || "";
+    const phone = rawPhone ? fmtPhone(rawPhone) : "";
     const liveName = String((live && live.contact && live.contact.name) || "").trim();
     const jobName = String((job.contact && job.contact.name) || "").trim();
-    const nameSource = /[0-9A-Za-zÀ-ÿ]/.test(liveName) && liveName.length >= 2 ? liveName : jobName;
-    const name = cleanName(nameSource, contact.phone || (job.contact && job.contact.phone));
+    const sourceName = /[0-9A-Za-zÀ-ÿ]/.test(liveName) && liveName.length >= 2 ? liveName : jobName;
+    const hasName = /[0-9A-Za-zÀ-ÿ]/.test(sourceName) && sourceName.length >= 2;
+    const name = hasName ? sourceName : (phone || "Contato");
 
     R.callName.textContent = name;
-    R.callPhone.textContent = phone;
+    R.callPhone.textContent = hasName ? phone : "sem nome no WhatsApp";
+    R.callPhone.hidden = !hasName && !phone;
     R.callPhase.textContent = PHASE_LABEL[phase] || "Iniciando";
-    R.callCampaign.textContent = campaign && campaign.name ? campaign.name : "Ligação avulsa";
+    R.callCampaign.textContent = single
+      ? "Ligação avulsa"
+      : (campaign && campaign.name ? campaign.name : "Ligação avulsa");
+    R.callCampaign.hidden = single;
     R.callOverlay.dataset.phase = phase;
     R.callOverlay.hidden = callState.minimized;
     R.callPill.hidden = !callState.minimized;
 
     const queue = job.queue || null;
-    const single = !!(campaign && campaign.single_call);
     if (single) {
       R.callCount.textContent = "Ligação avulsa";
       R.callTotal.textContent = "";
@@ -1168,9 +1174,6 @@
     const hangupPending = !!(live && live.hangupRequested);
     R.callHangup.disabled = hangupPending;
     R.callHangup.querySelector(".call-act-label").textContent = hangupPending ? "Desligando…" : "Desligar";
-    const avulsa = single;
-    R.callPause.hidden = avulsa;
-    R.callCancel.hidden = avulsa;
     R.callPill.querySelector(".call-pill-text").textContent = "Em ligação · " + fmtElapsed(Date.now() - startedAt);
   }
 

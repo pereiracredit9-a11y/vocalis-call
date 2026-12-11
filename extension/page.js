@@ -204,7 +204,7 @@
       activated: !!(navigator.userActivation && navigator.userActivation.hasBeenActive),
       audioActive: !!(sharedContext && sharedContext.state === "running"),
       calling: !!activeCall,
-      inboundHook: !!(window.WPP && window.WPP.__vocalisInbound)
+      inboundHook: !!(window.WPP && (window.WPP.__vocalisInbound || window.__vocalisScan))
     });
   }
 
@@ -987,6 +987,8 @@
         return setMonitorLevel(Array.isArray(args) ? args[0] : args);
       case "sendReply":
         return await sendReply(args[0] || {});
+      case "activeChat":
+        return activeChatId();
       case "probeCalling":
         return await probeCalling();
       default:
@@ -1022,6 +1024,19 @@
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
     return new File([bytes], filename || "arquivo", { type: mime || "application/octet-stream" });
+  }
+
+  function activeChatId() {
+    try {
+      const W = window.WPP;
+      const fn = W && W.chat && W.chat.getActiveChat;
+      if (typeof fn !== "function") return null;
+      const chat = fn.call(W.chat);
+      const id = chat && chat.id && (chat.id._serialized || chat.id);
+      return id ? String(id) : null;
+    } catch (err) {
+      return null;
+    }
   }
 
   async function resolveChatId(reply) {
@@ -1149,6 +1164,46 @@
   hookInbound();
   // o WPP carrega depois e pode ser recriado; o gancho e idempotente
   setInterval(hookInbound, 5000);
+
+  /* rede de seguranca: o evento chat.new_message pode nao chegar (aba em
+     segundo plano, conversa arquivada). A varredura olha a ultima mensagem
+     de cada conversa e avisa o servidor, sem repetir a mesma mensagem. */
+  const inboundMark = new Map();
+
+  function scanInbound() {
+    const W = window.WPP;
+    const store = W && W.whatsapp && W.whatsapp.ChatStore;
+    const models = store && (store.models || (typeof store.map === "function" ? store.map((c) => c) : null));
+    if (!models || !models.length) return;
+    for (const chat of models) {
+      try {
+        const id = chat && chat.id && (chat.id._serialized || chat.id);
+        if (!id || /@g\.us|@broadcast|status@|newsletter/.test(id)) continue;
+        const last = chat.lastMessage;
+        if (!last || !last.id) continue;
+        const ts = Number(last.t || last.id.t || 0);
+        if (!ts) continue;
+        const fromMe = last.id.fromMe === true;
+        const prev = inboundMark.get(id);
+        if (prev === undefined) {
+          inboundMark.set(id, ts);
+          continue;
+        }
+        if (ts <= prev) continue;
+        inboundMark.set(id, ts);
+        if (!fromMe) onNewMessage(last);
+      } catch (err) {
+        /* conversa em formato inesperado */
+      }
+    }
+    if (inboundMark.size > 800) {
+      for (const key of Array.from(inboundMark.keys()).slice(0, 400)) inboundMark.delete(key);
+    }
+  }
+
+  window.__vocalisScan = true;
+  setTimeout(scanInbound, 2500);
+  setInterval(scanInbound, 4000);
 
   function startCall(jobId, opts) {
     if (activeCall) {

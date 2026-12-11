@@ -262,5 +262,123 @@
     return false;
   });
 
+  /* ---------------------------------------------------------------- *
+   * mensagem rapida: botao para mandar o audio configurado na conversa aberta
+   * ---------------------------------------------------------------- */
+
+  const QUICK_ID = "vocalis-quick-audio";
+  let quickAudioName = "";
+  let quickBusy = false;
+
+  function quickPlace(btn) {
+    const footer = document.querySelector("footer");
+    if (!footer) {
+      btn.hidden = true;
+      return;
+    }
+    const rect = footer.getBoundingClientRect();
+    if (!rect.height || rect.top < 80) {
+      btn.hidden = true;
+      return;
+    }
+    btn.hidden = false;
+    btn.style.left = Math.round(rect.left + 10) + "px";
+    btn.style.top = Math.round(rect.top - 46) + "px";
+  }
+
+  function quickText(btn, text) {
+    const label = btn.querySelector("[data-vq-label]");
+    if (label) label.textContent = text;
+  }
+
+  function quickMount() {
+    const existing = document.getElementById(QUICK_ID);
+    if (existing) {
+      quickPlace(existing);
+      return;
+    }
+    if (!quickAudioName || !document.body || !document.querySelector("footer")) return;
+
+    const btn = document.createElement("button");
+    btn.id = QUICK_ID;
+    btn.type = "button";
+    btn.title = 'Enviar "' + quickAudioName + '" na conversa aberta';
+    btn.innerHTML =
+      '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">' +
+      '<path d="M12 15.5a3.2 3.2 0 0 0 3.2-3.2V6.4a3.2 3.2 0 1 0-6.4 0v5.9A3.2 3.2 0 0 0 12 15.5Z" fill="currentColor"/>' +
+      '<path d="M6.6 11.6a5.4 5.4 0 0 0 10.8 0M12 17v3.2M9 20.2h6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>' +
+      "</svg><span data-vq-label>Enviar áudio</span>";
+    Object.assign(btn.style, {
+      position: "fixed",
+      zIndex: "2147483646",
+      display: "inline-flex",
+      alignItems: "center",
+      gap: "6px",
+      padding: "7px 13px 7px 11px",
+      borderRadius: "999px",
+      border: "1px solid rgba(255, 255, 255, 0.18)",
+      background: "linear-gradient(180deg, #0aa37f, #008069)",
+      color: "#ffffff",
+      font: "600 12.5px/1.1 Inter, Sora, system-ui, -apple-system, Segoe UI, Roboto, sans-serif",
+      cursor: "pointer",
+      boxShadow: "0 10px 24px rgba(0, 0, 0, 0.45)",
+      whiteSpace: "nowrap"
+    });
+
+    btn.addEventListener("click", async () => {
+      if (quickBusy) return;
+      quickBusy = true;
+      btn.disabled = true;
+      btn.style.opacity = "0.75";
+      quickText(btn, "Enviando…");
+      let ok = false;
+      let message = "";
+      try {
+        const res = await chrome.runtime.sendMessage({ type: "quickAudio" });
+        ok = !!(res && res.ok);
+        message = (res && res.error) || "";
+      } catch (err) {
+        message = "Sem resposta da extensão.";
+      }
+      quickText(btn, ok ? "Áudio enviado ✓" : "Não enviou");
+      btn.title = ok ? 'Enviado: "' + quickAudioName + '"' : message || "Falhou";
+      setTimeout(() => {
+        quickBusy = false;
+        btn.disabled = false;
+        btn.style.opacity = "1";
+        quickText(btn, "Enviar áudio");
+      }, 2600);
+    });
+
+    document.body.appendChild(btn);
+    quickPlace(btn);
+  }
+
+  async function quickRefresh() {
+    try {
+      const res = await chrome.runtime.sendMessage({ type: "quickInfo" });
+      const name = res && res.ok && res.audio ? String(res.audio) : "";
+      if (name === quickAudioName) return;
+      quickAudioName = name;
+      const btn = document.getElementById(QUICK_ID);
+      if (!name) {
+        if (btn) btn.remove();
+        return;
+      }
+      if (btn) btn.title = 'Enviar "' + name + '" na conversa aberta';
+      quickMount();
+    } catch (err) {
+      /* servidor dormindo: tenta de novo no proximo ciclo */
+    }
+  }
+
+  quickRefresh();
+  setInterval(quickRefresh, 60000);
+  setInterval(quickMount, 2000);
+  window.addEventListener("resize", () => {
+    const btn = document.getElementById(QUICK_ID);
+    if (btn) quickPlace(btn);
+  });
+
   toBackground({ type: "waHello" });
 })();
