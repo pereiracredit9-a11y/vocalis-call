@@ -445,6 +445,7 @@ def _candidates(user_id: int, number_ids: list[int]) -> list[dict]:
          WHERE j.user_id=? AND j.status='queued' AND c.status='running'
            AND (
              j.attempts > 0
+             OR c.single_call=1
              OR NOT EXISTS (
                  SELECT 1 FROM calls c2
                   WHERE c2.user_id=j.user_id AND c2.contact_id=j.contact_id
