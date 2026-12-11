@@ -1234,7 +1234,7 @@ body {
 .recent-id span { font-size: 10.5px; color: var(--text-3); }
 
 /* ---------- ao vivo ---------- */
-.live-list { display: grid; max-height: 300px; overflow-y: auto; }
+.live-list { display: grid; max-height: 360px; overflow-y: auto; }
 .live-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line-soft); }
 .live-row:first-child { border-top: 0; }
 .live-avatar {
@@ -1269,6 +1269,56 @@ body {
 .live-empty > span:first-child { color: var(--text-3); opacity: .7; }
 .live-empty b { font-size: 13px; color: var(--text); }
 .live-empty span { max-width: 30ch; line-height: 1.5; }
+
+/* ---------- card da chamada em curso + proximo da fila ---------- */
+.live-head-tags { display: flex; align-items: center; gap: 8px; flex: none; }
+.live-queue {
+  font-size: 10.5px; font-weight: 650; letter-spacing: .01em; white-space: nowrap;
+  color: var(--text-3); background: var(--bg-soft);
+  border: 1px solid var(--line-soft); border-radius: 999px; padding: 3px 9px;
+}
+.live-card { padding: 11px 0; border-top: 1px solid var(--line-soft); }
+.live-card:first-child { border-top: 0; padding-top: 2px; }
+.live-card .live-row { padding: 0; border: 0; }
+.live-avatar { overflow: hidden; }
+.live-avatar.sm { width: 30px; height: 30px; font-size: 10px; }
+.live-avatar.plain::after { display: none; }
+.live-photo {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; border-radius: inherit; display: block;
+}
+.live-phone { font-size: 11.5px; color: var(--text-2); letter-spacing: .2px; }
+.live-tags .live-timer { color: var(--text-2); font-variant-numeric: tabular-nums; }
+.live-meta {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  margin: 7px 0 0 48px; font-size: 11px; color: var(--text-3);
+}
+.live-meta > .truncate { min-width: 0; }
+.live-meta-num {
+  display: inline-flex; align-items: center; gap: 6px; margin-left: auto;
+  white-space: nowrap; color: var(--text-2); font-variant-numeric: tabular-nums;
+}
+.live-meta-num .lg-dot { width: 6px; height: 6px; }
+.live-next {
+  margin-top: 8px; padding-top: 12px; border-top: 1px dashed var(--line-strong);
+  display: grid; gap: 8px;
+}
+.live-next-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.live-next-label {
+  font-size: 10px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase;
+  color: var(--text-3);
+}
+.live-next-row { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.live-next-id { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.live-next-id b { font-size: 12.5px; font-weight: 620; }
+.live-next-id .mono { font-size: 11px; color: var(--text-3); }
+.live-next-go {
+  width: 26px; height: 26px; flex: none; border-radius: 50%;
+  display: grid; place-items: center; color: var(--text-3);
+  border: 1px solid var(--line-soft); background: transparent;
+}
+.live-next-go:hover { color: var(--text); border-color: var(--line-strong); }
+.live-next-note { font-size: 11px; color: var(--text-3); }
 
 /* ---------- aviso de numero ---------- */
 .dash-notice { border-color: rgba(59, 130, 246, .3); background: radial-gradient(520px 180px at 0% 0%, rgba(59, 130, 246, .16), transparent 72%), var(--surface); }

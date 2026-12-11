@@ -180,7 +180,11 @@ GET /api/app/dashboard/summary -> {worker_online,numbers_online,active_campaign,
      results:[{result,label,count}],
      recent:[{id,contact:{name,phone},result,ended_at,campaign:{name}}],
      campaigns:[{id,name,status,total,done,progress}]}
-GET /api/app/dashboard/live -> {calls:[{job_id,contact:{name,phone},number,phase,answered_at,audio_ms,position_ms,campaign}]}
+GET /api/app/dashboard/live -> {calls:[{job_id,contact:{id,name,phone,photo},campaign:{id,name},
+     number:{label,phone},phase,answered_at,audio_ms,position_ms}],
+     next:{job_id,contact:{id,name,phone,photo},position}|null, queue:{queued}, campaign:{id,name}}
+POST /api/internal/worker/photo {jobId?,phone,url} -> {ok,photo}
+GET /api/app/contacts/<id>/photo?token= -> imagem da foto de perfil guardada
 GET /api/app/reports?from=&to=&campaign_id= -> {totals:{calls,answered,listened,avg_ring_ms,avg_listened_ms},
      by_result:[{result,label,count}],by_day:[{day,calls,answered}],by_campaign:[{id,name,calls,answered}],
      by_hour:[{hour,calls}]}

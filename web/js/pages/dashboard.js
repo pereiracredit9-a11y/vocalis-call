@@ -424,12 +424,14 @@ export async function render(view, ctx) {
   );
 
   // ------------------------------------------------------------ ao vivo
+  const liveQueue = h("span", { class: "live-queue" }, "—");
   const livePanel = h("section", { class: "card dash-card live-panel" },
     h("div", { class: "dash-card-head" },
       h("div", null,
         h("h3", null, "Ao vivo"),
-        h("div", { class: "sub" }, "chamadas em andamento")),
-      h("span", { class: "pill ok" }, h("i", { class: "dot" }), "tempo real")),
+        h("div", { class: "sub" }, "chamada em curso e a proxima da fila")),
+      h("div", { class: "live-head-tags" }, liveQueue,
+        h("span", { class: "pill ok" }, h("i", { class: "dot" }), "tempo real"))),
     h("div", { class: "dash-card-body tight" }, liveHost),
   );
 
@@ -866,8 +868,39 @@ export async function render(view, ctx) {
     ));
   }
 
-  function smallAvatar(name, phone) {
-    return h("span", { class: "live-avatar" }, fmt.initials(name, phone));
+  // nome salvo no WhatsApp: ".", "..", "..." nao servem como nome
+  function cleanName(value) {
+    const text = String(value || "").trim();
+    if (text.length < 2) return "";
+    return /[0-9A-Za-zÀ-ÿ]/.test(text) ? text : "";
+  }
+
+  function contactTitle(contact) {
+    return cleanName(contact.name) || fmt.phone(contact.phone) || "contato";
+  }
+
+  // avatar do contato: foto quando o WhatsApp entregou, iniciais como reserva
+  function personAvatar(contact, extra) {
+    const name = cleanName(contact.name);
+    const phone = String(contact.phone || "");
+    const label = name || fmt.phone(phone) || "contato";
+    const cls = `live-avatar ${extra || ""}`.trim();
+    if (contact.photo) {
+      const img = h("img", { class: "live-photo", src: contact.photo, alt: label });
+      const box = h("span", { class: cls }, img);
+      img.addEventListener("error", () => {
+        img.remove();
+        box.textContent = fmt.initials(name, phone);
+      }, { once: true });
+      return box;
+    }
+    return h("span", { class: cls }, fmt.initials(name, phone));
+  }
+
+  function queueBadge(position, total) {
+    if (!position) return null;
+    const text = total && total > 1 ? `${position} de ${fmt.num(total)}` : `${position}º da fila`;
+    return h("span", { class: "live-queue" }, text);
   }
 
   async function hangup(campaignId, jobId) {
@@ -880,37 +913,95 @@ export async function render(view, ctx) {
     }
   }
 
-  function paintLive(calls) {
+  const liveSig = { value: "" };
+
+  function liveNextBlock(next, queued) {
+    if (!next) {
+      return h("div", { class: "live-next empty" },
+        h("div", { class: "live-next-head" },
+          h("span", { class: "live-next-label" }, "Proximo na fila"),
+          h("span", { class: "live-queue" }, "fila vazia")),
+        h("div", { class: "live-next-note" }, "Nenhum contato esperando nesta campanha."));
+    }
+    const contact = next.contact || {};
+    const total = n(queued) + 1;
+    return h("div", { class: "live-next" },
+      h("div", { class: "live-next-head" },
+        h("span", { class: "live-next-label" }, "Proximo a ser ligado"),
+        queueBadge(next.position, total)),
+      h("div", { class: "live-next-row" },
+        personAvatar(contact, "sm plain"),
+        h("div", { class: "live-next-id" },
+          h("b", { class: "truncate" }, contactTitle(contact)),
+          cleanName(contact.name)
+            ? h("span", { class: "mono" }, fmt.phone(contact.phone) || "")
+            : h("span", { class: "mono" }, "sem nome no WhatsApp")),
+        h("a", { class: "live-next-go", href: "#/campanhas", title: "Ver a campanha" },
+          h("span", { html: icon("arrow", 13) }))));
+  }
+
+  function paintLive(live) {
+    const calls = Array.isArray(live && live.calls) ? live.calls : [];
+    const next = (live && live.next) || null;
+    const queued = n(live && live.queue ? live.queue.queued : 0);
+
+    liveQueue.textContent = queued
+      ? `${fmt.num(queued)} ${queued === 1 ? "na fila" : "na fila"}`
+      : (calls.length ? "ultima da fila" : "fila parada");
+
+    const sig = JSON.stringify({
+      calls: calls.map((item) => [item.key, item.call && item.call.phase,
+        item.call && item.call.contact && item.call.contact.photo ? 1 : 0]),
+      next: next ? next.job_id : 0,
+      queued: queued,
+    });
+    if (liveSig.value === sig) return;
+    liveSig.value = sig;
     timers.clear();
-    if (!calls.length) {
+
+    if (!calls.length && !next) {
       liveHost.replaceChildren(h("div", { class: "live-empty" },
         h("span", { html: icon("phone", 24) }),
         h("b", null, "Nenhuma chamada agora"),
-        h("span", null, "Quando uma campanha estiver rodando, a chamada em curso aparece aqui."),
+        h("span", null, "Quando uma campanha estiver rodando, a chamada em curso aparece aqui com nome, numero e a proxima da fila."),
         h("a", { class: "btn ghost sm", href: "#/ligar", style: { marginTop: "4px" } }, "Fazer uma ligacao")));
       return;
     }
-    liveHost.replaceChildren(...calls.map((item) => {
+
+    const rows = calls.map((item) => {
       const c = item.call || {};
       const contact = c.contact || {};
       const ph = phaseOf(c.phase);
-      const timer = h("span", { class: "mono" }, fmt.clock(item.base));
+      const timer = h("span", { class: "mono live-timer" }, fmt.clock(item.base));
       timers.set(item.key, { el: timer, base: item.base, t0: item.t0 });
       const campaignId = c.campaign && typeof c.campaign === "object" ? c.campaign.id : c.campaign;
-      return h("div", { class: "live-row" },
-        smallAvatar(contact.name, contact.phone),
-        h("div", { class: "live-main" },
-          h("b", { class: "truncate" }, contact.name || fmt.phone(contact.phone)),
-          h("div", { class: "live-tags" }, pill(ph.label, ph.kind), timer),
-        ),
-        campaignId
-          ? h("button", {
-              class: "live-hang", title: "Desligar", "aria-label": "Desligar",
-              onClick: () => hangup(campaignId, c.job_id),
-            }, h("span", { html: icon("phone", 13) }))
-          : null,
-      );
-    }));
+      const campaignName = c.campaign && typeof c.campaign === "object" ? c.campaign.name : "";
+      const number = c.number && typeof c.number === "object" ? c.number : {};
+      const numberText = [number.label, number.phone ? fmt.phone(number.phone) : ""]
+        .filter(Boolean).join(" ");
+      return h("div", { class: "live-card" },
+        h("div", { class: "live-row" },
+          personAvatar(contact, ""),
+          h("div", { class: "live-main" },
+            h("b", { class: "truncate", title: contactTitle(contact) }, contactTitle(contact)),
+            h("span", { class: "live-phone mono" },
+              cleanName(contact.name)
+                ? (fmt.phone(contact.phone) || "sem numero")
+                : "sem nome no WhatsApp"),
+            h("div", { class: "live-tags" }, pill(ph.label, ph.kind), timer)),
+          campaignId
+            ? h("button", {
+                class: "live-hang", title: "Desligar", "aria-label": "Desligar",
+                onClick: () => hangup(campaignId, c.job_id),
+              }, h("span", { html: icon("phone", 13) }))
+            : null),
+        h("div", { class: "live-meta" },
+          h("span", { class: "truncate" }, campaignName || "ligacao avulsa"),
+          numberText ? h("span", { class: "live-meta-num" }, h("i", { class: "lg-dot blue" }), numberText) : null));
+    });
+
+    const children = [...rows, liveNextBlock(next, queued)];
+    liveHost.replaceChildren(...children);
   }
 
   // ------------------------------------------------------------ dados
@@ -957,7 +1048,11 @@ export async function render(view, ctx) {
     paintReplyCard(autoreply);
     paintCampaigns(summary.campaigns);
     paintRecent(cache.recent);
-    paintLive(normalizeLive(Array.isArray(live.calls) ? live.calls : [], now));
+    paintLive({
+      calls: normalizeLive(Array.isArray(live.calls) ? live.calls : [], now),
+      next: live.next || null,
+      queue: live.queue || {},
+    });
   }
 
   const tickHandle = setInterval(() => {

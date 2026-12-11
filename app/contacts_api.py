@@ -120,6 +120,7 @@ def _contact_dto(row: dict) -> dict:
         "tags": _parse_tags(row.get("tags") or ""),
         "last_result": row.get("last_result"),
         "last_called": row.get("last_called"),
+        "photo_url": row.get("photo_url") or "",
         "created_at": row.get("created_at"),
     }
 
@@ -291,6 +292,33 @@ def list_contacts(ctx):
         "pages": pages,
         "page_size": size,
     }
+
+
+@core.get(r"/api/app/contacts/(?P<id>\d+)/photo", login=False)
+def serve_contact_photo(ctx):
+    """Serve a foto de perfil guardada (o painel usa <img> com ?token=)."""
+    token = (ctx.query.get("token") or ctx.token or "").strip()
+    user = core.user_from_token(token)
+    if not user:
+        raise core.HttpError(401, "Sessao expirada. Entre de novo.", "unauthenticated")
+
+    cid = int(ctx.path_params["id"])
+    row = core.q1(
+        "SELECT id, photo_url FROM contacts WHERE id=? AND user_id=?",
+        (cid, user["id"]),
+    )
+    if not row or not (row.get("photo_url") or ""):
+        raise core.HttpError(404, "Este contato ainda nao tem foto.", "not_found")
+
+    data = core.file_get(f"photos/{user['id']}/{cid}")
+    if not data:
+        raise core.HttpError(404, "Foto nao encontrada no armazenamento.", "not_found")
+
+    ctype = core.sniff_image_mime(data) or "image/jpeg"
+    return 200, core.Raw(data, ctype, {
+        "Cache-Control": "private, max-age=86400",
+        "Content-Disposition": "inline",
+    })
 
 
 @core.post(r"/api/app/contacts")

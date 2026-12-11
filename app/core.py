@@ -204,6 +204,20 @@ def file_remove(rel: str) -> None:
         pass
 
 
+def sniff_image_mime(data: bytes) -> str:
+    """Descobre o tipo real de uma imagem pelos primeiros bytes."""
+    if not data:
+        return ""
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    return ""
+
 
 # ---------------------------------------------------------------------------
 # Banco
@@ -447,6 +461,7 @@ CREATE TABLE IF NOT EXISTS contacts(
   tags TEXT NOT NULL DEFAULT '',
   last_result TEXT,
   last_called TEXT,
+  photo_url TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_contacts_user ON contacts(user_id, list_id);
@@ -621,6 +636,8 @@ MIGRATIONS = [
     ("auto_reply_log", "error", "TEXT NOT NULL DEFAULT ''"),
     # intervalo fixo em segundos entre ligacoes (0 = usa interval_min/interval_max)
     ("campaigns", "interval_sec", "INTEGER NOT NULL DEFAULT 0"),
+    # foto de perfil do contato, baixada da pagina do WhatsApp Web pela extensao
+    ("contacts", "photo_url", "TEXT NOT NULL DEFAULT ''"),
 ]
 
 

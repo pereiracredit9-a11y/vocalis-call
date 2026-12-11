@@ -732,6 +732,21 @@ async function postState(jobId, patch) {
   }
 }
 
+async function postPhoto(msg) {
+  try {
+    const phone = String((msg && msg.phone) || "").replace(/\D/g, "");
+    const url = String((msg && msg.url) || "");
+    if (!phone || !/^https?:\/\//i.test(url)) return;
+    await api("/api/internal/worker/photo", {
+      jobId: msg.jobId || null,
+      phone: phone,
+      url: url
+    });
+  } catch (err) {
+    /* silencioso: foto e enfeite, nao pode travar a fila */
+  }
+}
+
 async function flushPendingState() {
   const rec = await getJob();
   if (!rec || !rec.pending) return;
@@ -1010,6 +1025,7 @@ async function startJob(job) {
       jobId: job.id,
       opts: {
         chatId: chatId,
+        phone: contact.phone || null,
         audioDataUrl: audioDataUrl,
         ringMs: Number(job.ring_ms) || 25000,
         live: job.live === true,
@@ -1573,6 +1589,9 @@ async function handleTabMessage(msg) {
       break;
     case "callDone":
       await onCallDone(msg.jobId, msg.outcome);
+      break;
+    case "photo":
+      await postPhoto(msg);
       break;
     case "audioActivated":
       await probeWa().catch(() => {});

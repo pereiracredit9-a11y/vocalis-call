@@ -71,6 +71,10 @@
     }
     if (msg.kind === "inbound") {
       toBackground({ type: "inbound", chatId: msg.chatId, phone: msg.phone, preview: msg.preview });
+      return;
+    }
+    if (msg.kind === "photo" && msg.url) {
+      toBackground({ type: "photo", jobId: msg.jobId, phone: msg.phone, url: msg.url });
     }
   });
 

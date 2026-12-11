@@ -535,6 +535,29 @@
     return false;
   }
 
+  /* Foto de perfil: guarda no painel a imagem que o WhatsApp Web mostrar do
+     contato. Roda depois que a conversa e resolvida e nunca atrapalha a ligacao. */
+  async function capturePhoto(W, chatId, phone, jobId) {
+    try {
+      if (!W || !W.contact || typeof W.contact.getProfilePictureUrl !== "function") return;
+      const digits = String(phone || "").replace(/\D/g, "");
+      let wid = "";
+      if (/@c\.us$/i.test(String(chatId || ""))) wid = String(chatId);
+      else if (digits) wid = digits + "@c.us";
+      if (!wid) return;
+      const url = await withTimeout(
+        Promise.resolve(W.contact.getProfilePictureUrl(wid, false)),
+        6000,
+        "getProfilePictureUrl"
+      ).catch(() => null);
+      if (typeof url === "string" && /^https?:\/\//i.test(url)) {
+        post({ kind: "photo", jobId: jobId || null, phone: digits, url: url });
+      }
+    } catch (err) {
+      /* sem foto: a ligacao continua normalmente */
+    }
+  }
+
   async function checkExists(W, chatId) {
     const contact = W.contact || {};
     const fn = typeof contact.queryExists === "function"
@@ -826,6 +849,7 @@
           if (typeof found === "string") chatId = found;
         }
         snap.chatId = chatId;
+        capturePhoto(W, chatId, o.phone, jobId);
 
         if (hasAudio) {
           player = await loadPlayer(o.audioDataUrl);

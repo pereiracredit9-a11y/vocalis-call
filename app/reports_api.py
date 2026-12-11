@@ -345,18 +345,20 @@ def dashboard_summary(ctx):
 @core.get(r"/api/app/dashboard/live")
 def dashboard_live(ctx):
     uid = ctx.user_id
+    token = (ctx.token or "").strip()
     campaign = core.q1(
         "SELECT id,name FROM campaigns WHERE user_id=? AND status='running' ORDER BY id DESC LIMIT 1",
         (uid,),
     )
     if not campaign:
-        return 200, {"calls": []}
+        return 200, {"calls": [], "next": None, "queue": {"queued": 0}}
 
     rows = core.q(
         "SELECT j.id AS job_id, j.started_at, j.listened_ms, j.audio_ms, j.ring_ms,"
-        " ct.name AS contact_name, ct.phone AS contact_phone,"
+        " ct.id AS contact_id, ct.name AS contact_name, ct.phone AS contact_phone,"
+        " ct.photo_url AS contact_photo,"
         " n.label AS number_label, n.phone AS number_phone,"
-        " cp.name AS campaign_name "
+        " cp.id AS campaign_id, cp.name AS campaign_name "
         "FROM jobs j "
         "JOIN contacts ct ON ct.id=j.contact_id "
         "LEFT JOIN campaigns cp ON cp.id=j.campaign_id "
@@ -366,6 +368,12 @@ def dashboard_live(ctx):
         (uid, campaign["id"]),
     )
 
+    def photo_with_token(raw: str) -> str:
+        raw = str(raw or "").strip()
+        if not raw or not token:
+            return ""
+        return raw + ("&" if "?" in raw else "?") + "token=" + token
+
     calls = []
     for r in rows:
         listened = _int(r.get("listened_ms"))
@@ -373,15 +381,58 @@ def dashboard_live(ctx):
         answered = listened > 0 or audio > 0
         calls.append({
             "job_id": r["job_id"],
-            "contact": {"name": r.get("contact_name") or "", "phone": r.get("contact_phone") or ""},
-            "number": _number_label(r),
+            "contact": {
+                "id": r.get("contact_id"),
+                "name": r.get("contact_name") or "",
+                "phone": r.get("contact_phone") or "",
+                "photo": photo_with_token(r.get("contact_photo")),
+            },
+            "campaign": {
+                "id": r.get("campaign_id") or campaign["id"],
+                "name": r.get("campaign_name") or campaign.get("name") or "",
+            },
+            "number": {
+                "label": r.get("number_label") or "",
+                "phone": r.get("number_phone") or "",
+            },
             "phase": "answered" if answered else "ringing",
             "answered_at": r.get("started_at") if answered else None,
             "audio_ms": audio,
             "position_ms": listened,
-            "campaign": r.get("campaign_name") or campaign.get("name") or "",
         })
-    return 200, {"calls": calls}
+
+    next_row = core.q1(
+        "SELECT j.id, ct.id AS contact_id, ct.name AS contact_name,"
+        " ct.phone AS contact_phone, ct.photo_url AS contact_photo,"
+        " (SELECT COUNT(*) FROM jobs j2 WHERE j2.campaign_id=j.campaign_id"
+        "   AND j2.status='queued' AND j2.id<j.id) AS ahead"
+        " FROM jobs j JOIN contacts ct ON ct.id=j.contact_id"
+        " WHERE j.campaign_id=? AND j.status='queued' ORDER BY j.id ASC LIMIT 1",
+        (campaign["id"],),
+    )
+    queued_row = core.q1(
+        "SELECT COUNT(*) AS n FROM jobs WHERE campaign_id=? AND status='queued'",
+        (campaign["id"],),
+    )
+    next_up = None
+    if next_row:
+        next_up = {
+            "job_id": next_row["id"],
+            "contact": {
+                "id": next_row.get("contact_id"),
+                "name": next_row.get("contact_name") or "",
+                "phone": next_row.get("contact_phone") or "",
+                "photo": photo_with_token(next_row.get("contact_photo")),
+            },
+            "position": _int(next_row.get("ahead")) + 1,
+        }
+
+    return 200, {
+        "calls": calls,
+        "campaign": {"id": campaign["id"], "name": campaign.get("name") or ""},
+        "queue": {"queued": _int(queued_row.get("n") if queued_row else 0)},
+        "next": next_up,
+    }
 
 
 # ---------------------------------------------------------------------------

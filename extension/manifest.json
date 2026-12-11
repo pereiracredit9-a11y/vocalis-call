@@ -3,7 +3,7 @@
   "name": "Vocalis Call — ligações pelo WhatsApp",
   "short_name": "Vocalis Call",
   "description": "Ligue para os seus contatos pelo WhatsApp Web: toque um áudio quando atenderem ou fale ao vivo. Campanhas, número e fila do Vocalis Call no painel lateral.",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "homepage_url": "https://ligzap.vercel.app",
   "minimum_chrome_version": "116",
   "icons": {

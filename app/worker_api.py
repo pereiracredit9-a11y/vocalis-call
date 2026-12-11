@@ -924,3 +924,86 @@ def job_recording(ctx):
         duration_ms=stored.get("duration_ms"),
     )
     return 200, {"ok": True, "stored": True, "call_id": call_id, "recording": stored}
+
+
+# ---------------------------------------------------------------------------
+# foto de perfil do contato
+# ---------------------------------------------------------------------------
+PHOTO_MAX_BYTES = 400 * 1024
+
+
+def _download_photo(url: str) -> tuple[bytes, str] | None:
+    """Baixa a foto que a extensao viu no WhatsApp Web (o link da pps expira)."""
+    import urllib.request
+
+    request = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "Mozilla/5.0 (Vocalis Call)",
+            "Accept": "image/avif,image/webp,image/*,*/*;q=0.8",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=8) as response:
+            ctype = (response.headers.get("content-type") or "").split(";")[0].strip().lower()
+            data = response.read(PHOTO_MAX_BYTES + 1)
+    except Exception:
+        return None
+    if not data or len(data) > PHOTO_MAX_BYTES:
+        return None
+    if not ctype.startswith("image/"):
+        ctype = core.sniff_image_mime(data)
+    if not ctype:
+        return None
+    return data, ctype
+
+
+@core.post(r"/api/internal/worker/photo", login=False)
+def worker_photo(ctx):
+    """Guarda a foto do contato que esta sendo discado (ou acabou de ser)."""
+    user = _auth(ctx)
+    body = ctx.body or {}
+    url = str(body.get("url") or "").strip()
+    if not url.lower().startswith(("http://", "https://")):
+        return 200, {"ok": False, "error": "endereco da foto invalido"}
+
+    contact = None
+    job_id = _as_int(body.get("jobId"))
+    if job_id:
+        job = core.q1(
+            "SELECT contact_id FROM jobs WHERE id=? AND user_id=?",
+            (job_id, user["id"]),
+        )
+        if job and job.get("contact_id"):
+            contact = core.q1(
+                "SELECT id, photo_url FROM contacts WHERE id=? AND user_id=?",
+                (job["contact_id"], user["id"]),
+            )
+    if contact is None:
+        phone = core.normalize_phone(str(body.get("phone") or ""))
+        if phone:
+            contact = core.q1(
+                "SELECT id, photo_url FROM contacts WHERE user_id=? AND phone=?"
+                " ORDER BY id DESC LIMIT 1",
+                (user["id"], phone),
+            )
+    if not contact:
+        return 200, {"ok": False, "error": "contato nao encontrado"}
+
+    got = _download_photo(url)
+    if not got:
+        return 200, {"ok": False, "error": "imagem indisponivel"}
+    data, ctype = got
+
+    rel = f"photos/{user['id']}/{contact['id']}"
+    try:
+        core.file_put(rel, data, ctype)
+    except Exception as exc:
+        return 200, {"ok": False, "error": f"falha ao guardar a foto: {exc}"}
+
+    public = f"/api/app/contacts/{contact['id']}/photo"
+    core.ex(
+        "UPDATE contacts SET photo_url=? WHERE id=? AND user_id=?",
+        (public, contact["id"], user["id"]),
+    )
+    return 200, {"ok": True, "photo": public}
