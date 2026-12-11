@@ -18,6 +18,7 @@ EMAIL = "ticleidson@gmail.com"
 PASSWORD = "fortvia123"
 
 AUDIO = glob.glob(r"C:\Users\devzxx\Downloads\audio robosn apresenta*.ogg")[0]
+CALL_AUDIO = glob.glob(r"C:\Users\devzxx\Downloads\AUDIO LIGA*.ogg")[0]
 PDF = r"C:\Users\devzxx\AppData\Local\Temp\opencode\fortvia_truck_115dpi.pdf"
 
 MESSAGE = (
@@ -102,6 +103,21 @@ def main() -> None:
         audio_id = res["audio"]["id"]
         print("audio enviado:", audio_id, res["audio"]["name"])
 
+    # audio da ligacao (o que toca quando a pessoa atende)
+    st, audios = req("GET", "/api/app/audios", token)
+    found = next((a for a in (audios.get("audios") or []) if a["name"].lower().startswith("audio ligacao")), None)
+    if found:
+        call_audio_id = found["id"]
+        print("audio da ligacao ja existia:", call_audio_id)
+    else:
+        blob, ctype = multipart({"name": "Audio Ligacao - Robson"}, CALL_AUDIO)
+        st, res = req("POST", "/api/app/audios/upload", token, data=blob, headers={"Content-Type": ctype})
+        if st != 200:
+            print("upload do audio da ligacao falhou", st, res)
+            sys.exit(1)
+        call_audio_id = res["audio"]["id"]
+        print("audio da ligacao enviado:", call_audio_id, res["audio"]["name"])
+
     # pdf
     st, docs = req("GET", "/api/app/documents", token)
     found = next((x for x in (docs.get("documents") or []) if "fortvia" in x["name"].lower()), None)
@@ -143,13 +159,17 @@ def main() -> None:
     row = next((c for c in (camps.get("campaigns") or []) if c["name"].strip().lower() == "robson"), None)
     if row:
         campaign_id = row["id"]
-        print("campanha ja existia:", campaign_id)
+        st, res = req("PATCH", f"/api/app/campaigns/{campaign_id}", token, body={"audio_id": call_audio_id})
+        if st == 200:
+            print("campanha ja existia:", campaign_id, "| audio da ligacao atualizado")
+        else:
+            print("campanha ja existia:", campaign_id, "| audio nao atualizado", st, res.get("error"))
     else:
         st, res = req("POST", "/api/app/campaigns", token, body={
             "name": "Robson",
             "kind": "audio",
             "list_id": list_id,
-            "audio_id": audio_id,
+            "audio_id": call_audio_id,
             "number_id": number_id,
             "ring_ms": 25000,
             "interval_min": 20,

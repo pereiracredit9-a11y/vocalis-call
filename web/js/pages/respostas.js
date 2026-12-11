@@ -60,6 +60,9 @@ export async function render(view) {
   const onlyCalled = h("input", { type: "checkbox" });
   const toggle = h("input", { type: "checkbox" });
   const fileInput = h("input", { type: "file", accept: ".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png", style: { display: "none" } });
+  const testPhone = h("input", { class: "input", placeholder: "Telefone com DDD: 11999998888", style: { maxWidth: "260px" } });
+  const testBtn = h("button", { class: "btn ghost", type: "button" }, h("span", { html: icon("search", 15) }), "Testar");
+  const testOut = h("div", { class: "dim", style: { fontSize: "12px", minHeight: "16px" } }, "");
 
   const root = h("div", { class: "stack" },
     h("div", { class: "grid c2", style: { alignItems: "start" } },
@@ -103,7 +106,15 @@ export async function render(view) {
         h("div", { class: "row between" },
           h("b", null, "Ultimas respostas automaticas"),
           h("span", { class: "dim", style: { fontSize: "11.5px" } }, "So contatos que voce chamou aparecem aqui.")),
-        logList)));
+        logList)),
+
+    h("section", { class: "card" },
+      h("div", { class: "card-body stack" },
+        h("b", null, "Testar um numero"),
+        h("div", { class: "row", style: { gap: "8px", flexWrap: "wrap" } },
+          testPhone,
+          testBtn),
+        testOut)));
 
   mount(view, root);
 
@@ -241,8 +252,32 @@ export async function render(view) {
     }
   }
 
-  async function save(patch) {
-    const payload = Object.assign({
+  testBtn.addEventListener("click", async () => {
+    const phone = testPhone.value.replace(/\D/g, "");
+    if (!phone) {
+      testOut.textContent = "Digite o telefone com DDD.";
+      testOut.style.color = "var(--warn)";
+      return;
+    }
+    testBtn.disabled = true;
+    testOut.textContent = "Conferindo...";
+    testOut.style.color = "";
+    try {
+      const res = await post("/app/autoreply/test", { phone });
+      const who = res.contact && (res.contact.name || fmt.phone(res.contact.phone));
+      testOut.textContent = res.would_reply
+        ? `Vai responder ${who || fmt.phone(phone)} agora.`
+        : `${res.message}${res.contact ? " (" + who + ")" : ""}`;
+      testOut.style.color = res.would_reply ? "var(--ok)" : "var(--warn)";
+    } catch (err) {
+      testOut.textContent = err.message || "Nao foi possivel testar";
+      testOut.style.color = "var(--bad)";
+    } finally {
+      testBtn.disabled = false;
+    }
+  });
+
+  async function save(patch) {    const payload = Object.assign({
       enabled: state.enabled,
       text: state.text,
       audio_id: state.audio_id ? Number(state.audio_id) : null,

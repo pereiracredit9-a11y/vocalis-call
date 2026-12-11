@@ -40,6 +40,7 @@ EDITABLE = (
     "record_audio",
     "post_rules",
     "remarketing_campaign_id",
+    "single_call",
 )
 DEFAULTS = {
     "name": "",
@@ -58,6 +59,7 @@ DEFAULTS = {
     "record_audio": 1,
     "post_rules": {},
     "remarketing_campaign_id": None,
+    "single_call": 0,
 }
 
 CAMPAIGN_SELECT = """
@@ -228,6 +230,7 @@ def _prepare(body: dict, user_id: int, existing: dict | None = None) -> dict:
         "record_audio": record_audio,
         "post_rules": clean_rules,
         "remarketing_campaign_id": remarketing_id,
+        "single_call": 1 if _as_int(base.get("single_call"), 0) else 0,
     }
 
 
@@ -282,6 +285,7 @@ def _public(row: dict, stats: dict | None = None) -> dict:
         "post_rules": _loads(row["post_rules"], {}),
         "remarketing_campaign_id": row.get("remarketing_campaign_id"),
         "remarketing_name": row.get("remarketing_name"),
+        "single_call": int(row.get("single_call") or 0),
         "created_at": row["created_at"],
         "started_at": row["started_at"],
         "finished_at": row["finished_at"],
@@ -352,8 +356,8 @@ def create_campaign(ctx):
         INSERT INTO campaigns(user_id, name, kind, list_id, audio_id, number_id,
                               ring_ms, interval_min, interval_max, window_start,
                               window_end, days, daily_cap, retry_no_answer, record_audio,
-                              status, post_rules, remarketing_campaign_id, created_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'draft',?,?,?)
+                              status, post_rules, remarketing_campaign_id, single_call, created_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'draft',?,?,?,?)
         """,
         (
             ctx.user_id, data["name"], data["kind"], data["list_id"], data["audio_id"],
@@ -361,7 +365,7 @@ def create_campaign(ctx):
             data["window_start"], data["window_end"], json.dumps(data["days"]),
             data["daily_cap"], data["retry_no_answer"], data["record_audio"],
             json.dumps(data["post_rules"], ensure_ascii=False),
-            data["remarketing_campaign_id"], now,
+            data["remarketing_campaign_id"], data["single_call"], now,
         ),
     )
 
@@ -373,6 +377,7 @@ def create_campaign(ctx):
         retry_data["retry_no_answer"] = 0
         retry_data["remarketing_campaign_id"] = None
         retry_data["record_audio"] = data["record_audio"]
+        retry_data["single_call"] = 0
         retry_id = core.ex(
             """
             INSERT INTO campaigns(user_id, name, kind, list_id, audio_id, number_id,
@@ -450,10 +455,10 @@ def get_campaign(ctx):
 def update_campaign(ctx):
     cid = int(ctx.path_params["id"])
     row = _campaign_row(ctx.user_id, cid)
-    if row["status"] not in ("draft", "paused"):
+    if row["status"] == "done":
         raise core.HttpError(
             409,
-            "So e possivel editar campanhas em rascunho ou pausadas",
+            "Campanha encerrada nao pode ser editada. Crie uma nova.",
             "campaign_locked",
         )
     data = _prepare(ctx.body or {}, ctx.user_id, existing=row)
@@ -463,7 +468,7 @@ def update_campaign(ctx):
            SET name=?, kind=?, list_id=?, audio_id=?, number_id=?, ring_ms=?,
                interval_min=?, interval_max=?, window_start=?, window_end=?,
                days=?, daily_cap=?, retry_no_answer=?, record_audio=?, post_rules=?,
-               remarketing_campaign_id=?
+               remarketing_campaign_id=?, single_call=?
          WHERE id=? AND user_id=?
         """,
         (
@@ -472,7 +477,7 @@ def update_campaign(ctx):
             data["window_end"], json.dumps(data["days"]), data["daily_cap"],
             data["retry_no_answer"], data["record_audio"],
             json.dumps(data["post_rules"], ensure_ascii=False),
-            data["remarketing_campaign_id"],
+            data["remarketing_campaign_id"], data["single_call"],
             cid, ctx.user_id,
         ),
     )

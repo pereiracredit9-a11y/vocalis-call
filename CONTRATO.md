@@ -113,6 +113,7 @@ POST   /api/app/autoreply  {enabled,text,audio_id,document_id,delay_seconds,repe
 POST   /api/internal/worker/inbound {chat_id,phone} -> {reply:{log_id,contact_id,name,text,delay_ms,audio,document}}
                                                     ou {reply:null,reason}
 POST   /api/internal/worker/inbound-result {log_id,ok,error} -> {ok,status}
+POST   /api/app/autoreply/test {phone|chat_id} -> {would_reply,reason,message,contact,called}
 ```
 `inbound` e chamado pela extensao quando chega mensagem (fora de grupo). So responde contato
 conhecido que ja teve ligacao (`only_called`), respeita 90 s de deduplicacao, o intervalo
@@ -124,13 +125,16 @@ conhecido que ja teve ligacao (`only_called`), respeita 90 s de deduplicacao, o 
 GET    /api/app/campaigns -> {campaigns:[{...,stats:{total,queued,done,answered,listened}}]}
 POST   /api/app/campaigns {name,kind,list_id,audio_id,number_id,ring_ms,interval_min,interval_max,
                            window_start,window_end,days:[1..7],daily_cap,retry_no_answer,post_rules:{},
-                           remarketing_campaign_id,remarketing_mode:"new"} -> {campaign}
+                           remarketing_campaign_id,remarketing_mode:"new",single_call:0|1} -> {campaign}
 GET    /api/app/campaigns/<id> -> {campaign,stats,jobs:[{id,contact:{name,phone},status,result,ring_ms,listened_ms,ended_at}]}
 PATCH  /api/app/campaigns/<id>
 POST   /api/app/campaigns/<id>/start|pause|resume|stop -> {campaign}
 POST   /api/app/campaigns/<id>/hangup {job_id} -> {ok:true}
 GET    /api/app/campaigns/<id>/export.csv -> text/csv
 ```
+`single_call:1` marca a campanha de discagem unica (a extensao e o "Ligar agora" mandam
+esse campo); o painel separa essas linhas das campanhas em lote.
+`PATCH` aceita qualquer campanha que nao esteja `done` e so afeta jobs que ainda nao comecaram.
 `start` materializa os jobs da lista (status `queued`, `position`), seta `running` e `started_at`.
 `post_rules` = `{"listened":"texto","partial":"...","no_answer":"...","busy":"...","answered":"..."}`;
 texto aceita `{nome}`, `{telefone}` e variaveis do contato.

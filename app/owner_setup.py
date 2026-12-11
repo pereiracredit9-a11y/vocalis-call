@@ -14,9 +14,11 @@ from . import core
 
 ASSET_DIR = os.path.join(core.BASE_DIR, "assets", "robson")
 AUDIO_ASSET = "audio-robson.ogg"
+CALL_AUDIO_ASSET = "audio-ligacao.ogg"
 PDF_ASSET = "fortvia-truck.pdf"
 
 AUDIO_NAME = "Audio Robson - apresentacao"
+CALL_AUDIO_NAME = "Audio Ligacao - Robson"
 PDF_NAME = "FORTvia Truck - apresentacao"
 LIST_NAME = "Robson"
 CAMPAIGN_NAME = "Robson"
@@ -50,21 +52,21 @@ def _store(asset: str, subdir: str) -> tuple[str, int] | None:
     return os.path.join(subdir, name), len(data)
 
 
-def _audio(user_id: int) -> int | None:
+def _audio(user_id: int, asset: str = AUDIO_ASSET, name: str = AUDIO_NAME) -> int | None:
     row = core.q1(
         "SELECT id FROM audios WHERE user_id=? AND name=? ORDER BY id LIMIT 1",
-        (user_id, AUDIO_NAME),
+        (user_id, name),
     )
     if row:
         return int(row["id"])
-    stored = _store(AUDIO_ASSET, "audios")
+    stored = _store(asset, "audios")
     if not stored:
         return None
     path, size = stored
     return int(core.ex(
         "INSERT INTO audios(user_id,name,kind,path,duration_ms,voice,text,size_bytes,created_at) "
         "VALUES(?,?,?,?,?,?,?,?,?)",
-        (user_id, AUDIO_NAME, "upload", path, 0, "", "", size, core.now_iso()),
+        (user_id, name, "upload", path, 0, "", "", size, core.now_iso()),
     ))
 
 
@@ -104,7 +106,13 @@ def _campaign(user_id: int, list_id: int, audio_id: int | None) -> int:
         (user_id, CAMPAIGN_NAME),
     )
     if row:
-        return int(row["id"])
+        campaign_id = int(row["id"])
+        if audio_id:
+            core.ex(
+                "UPDATE campaigns SET audio_id=? WHERE id=? AND user_id=?",
+                (audio_id, campaign_id, user_id),
+            )
+        return campaign_id
     return int(core.ex(
         "INSERT INTO campaigns(user_id,name,kind,list_id,audio_id,number_id,ring_ms,interval_min,"
         "interval_max,window_start,window_end,days,daily_cap,retry_no_answer,record_audio,status,"
@@ -125,6 +133,16 @@ def _auto_reply(user_id: int, audio_id: int | None, document_id: int | None) -> 
     )
 
 
+def _fix_durations(user_id: int) -> None:
+    """Corrige a duracao ja gravada quando o arquivo mostra outro valor."""
+    for row in core.q("SELECT id, path, duration_ms FROM audios WHERE user_id=?", (user_id,)) or []:
+        if not row.get("path"):
+            continue
+        ms = core.audio_duration_ms(row["path"])
+        if ms and ms != int(row.get("duration_ms") or 0):
+            core.ex("UPDATE audios SET duration_ms=? WHERE id=?", (ms, int(row["id"])))
+
+
 def ensure() -> None:
     """Idempotente: so cria o que faltar para a conta do dono."""
     try:
@@ -137,8 +155,10 @@ def ensure() -> None:
             return
         user_id = int(row["id"])
 
-    audio_id = _audio(user_id)
+    audio_id = _audio(user_id, AUDIO_ASSET, AUDIO_NAME)
+    call_audio_id = _audio(user_id, CALL_AUDIO_ASSET, CALL_AUDIO_NAME)
     document_id = _document(user_id)
     list_id = _list(user_id)
-    _campaign(user_id, list_id, audio_id)
+    _campaign(user_id, list_id, call_audio_id or audio_id)
     _auto_reply(user_id, audio_id, document_id)
+    _fix_durations(user_id)

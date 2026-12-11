@@ -233,6 +233,7 @@ CREATE TABLE IF NOT EXISTS campaigns(
   status TEXT NOT NULL DEFAULT 'draft',
   post_rules TEXT NOT NULL DEFAULT '{}',
   remarketing_campaign_id INTEGER,
+  single_call INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   started_at TEXT,
   finished_at TEXT
@@ -354,6 +355,8 @@ MIGRATIONS = [
     ("numbers", "wa_wid", "TEXT NOT NULL DEFAULT ''"),
     # campanha que recebe os contatos nao atendidos desta campanha
     ("campaigns", "remarketing_campaign_id", "INTEGER"),
+    # ligacao avulsa (discagem unica) x campanha em lote
+    ("campaigns", "single_call", "INTEGER NOT NULL DEFAULT 0"),
     # estado de cada resposta automatica (pending/sent/failed)
     ("auto_reply_log", "status", "TEXT NOT NULL DEFAULT 'sent'"),
     ("auto_reply_log", "error", "TEXT NOT NULL DEFAULT ''"),
@@ -377,6 +380,15 @@ def migrate(conn) -> None:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
         except sqlite3.Error as exc:
             print(f"  aviso: migracao {table}.{column}: {exc}")
+    # campanhas antigas de discagem unica ganham a marca que separa no painel
+    try:
+        conn.execute(
+            "UPDATE campaigns SET single_call=1 WHERE single_call=0"
+            " AND (name LIKE 'Avulsa %' OR name LIKE 'Avulsa·%'"
+            "      OR name LIKE 'Ligacao avulsa:%' OR name LIKE 'Ligação avulsa:%')"
+        )
+    except sqlite3.Error:
+        pass
     conn.commit()
 
 
@@ -645,15 +657,104 @@ def result_label(result: str) -> str:
     }.get(result or "", "Sem resultado")
 
 
+def _ogg_duration_ms(head: bytes, tail: bytes) -> int:
+    """Granule position do ultimo page Ogg (Opus usa 48 kHz e tem pre-skip)."""
+    import struct
+
+    rate = 48000
+    pre_skip = 0
+    at = head.find(b"OpusHead")
+    if at >= 0:
+        if len(head) >= at + 12:
+            pre_skip = struct.unpack("<H", head[at + 10:at + 12])[0]
+    else:
+        vorbis = head.find(b"\x01vorbis")
+        if vorbis >= 0 and len(head) >= vorbis + 16:
+            rate = struct.unpack("<I", head[vorbis + 12:vorbis + 16])[0] or 44100
+
+    best = -1
+    start = 0
+    while True:
+        pos = tail.find(b"OggS", start)
+        if pos < 0 or pos + 14 > len(tail):
+            break
+        granule = struct.unpack("<q", tail[pos + 6:pos + 14])[0]
+        if granule > best:
+            best = granule
+        start = pos + 4
+    if best <= 0:
+        return 0
+    samples = max(0, best - pre_skip)
+    return int(samples / (rate or 48000) * 1000)
+
+
+def _mp4_duration_ms(head: bytes) -> int:
+    import struct
+
+    at = head.find(b"mvhd")
+    if at < 0 or len(head) < at + 24:
+        return 0
+    version = head[at + 4]
+    try:
+        if version == 1:
+            timescale = struct.unpack(">I", head[at + 20:at + 24])[0]
+            duration = struct.unpack(">Q", head[at + 24:at + 32])[0]
+        else:
+            timescale = struct.unpack(">I", head[at + 12:at + 16])[0]
+            duration = struct.unpack(">I", head[at + 16:at + 20])[0]
+    except struct.error:
+        return 0
+    if not timescale or not duration:
+        return 0
+    return int(duration / timescale * 1000)
+
+
+def _mp3_duration_ms(head: bytes, size: int) -> int:
+    offset = 0
+    if head[:3] == b"ID3" and len(head) >= 10:
+        offset = 10 + ((head[6] & 0x7F) << 21 | (head[7] & 0x7F) << 14 | (head[8] & 0x7F) << 7 | (head[9] & 0x7F))
+    pos = offset
+    rates = (44100, 48000, 32000)
+    while pos + 4 <= len(head):
+        if head[pos] == 0xFF and (head[pos + 1] & 0xE0) == 0xE0:
+            version = (head[pos + 1] >> 3) & 0x03
+            layer = (head[pos + 1] >> 1) & 0x03
+            br_index = (head[pos + 2] >> 4) & 0x0F
+            sr_index = (head[pos + 2] >> 2) & 0x03
+            if layer == 1 and 0 < br_index < 15 and sr_index < 3:
+                table = (
+                    (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)
+                    if version == 3
+                    else (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)
+                )
+                bitrate = table[br_index] * 1000
+                rate = rates[sr_index]
+                if version == 2:
+                    rate //= 2
+                elif version == 0:
+                    rate //= 4
+                if bitrate:
+                    return int((size - pos) * 8 / bitrate * 1000)
+        pos += 1
+    return 0
+
+
 def audio_duration_ms(path: str) -> int:
-    """Duracao aproximada de WAV/OGG/MP3 sem bibliotecas externas.
-    WAV: header RIFF. MP3/OGG: estimativa por tamanho quando nao houver metadado."""
+    """Duracao real de OGG/Opus, WAV, MP3 e M4A sem bibliotecas externas."""
     full = os.path.join(UPLOAD_DIR, path)
     try:
+        size = os.path.getsize(full)
         with open(full, "rb") as fh:
-            head = fh.read(4096)
+            head = fh.read(65536)
+            tail = b""
+            if size > 65536:
+                fh.seek(max(0, size - 65536))
+                tail = fh.read(65536)
+        if head[:4] == b"OggS":
+            ms = _ogg_duration_ms(head, tail or head)
+            if ms:
+                return ms
         if head[:4] == b"RIFF" and head[8:12] == b"WAVE":
-            # procura chunk 'fmt ' e 'data'
             import struct
 
             pos = 12
@@ -661,17 +762,23 @@ def audio_duration_ms(path: str) -> int:
             data_size = 0
             while pos + 8 <= len(head):
                 cid = head[pos:pos + 4]
-                size = struct.unpack("<I", head[pos + 4:pos + 8])[0]
+                chunk = struct.unpack("<I", head[pos + 4:pos + 8])[0]
                 if cid == b"fmt ":
                     byte_rate = struct.unpack("<I", head[pos + 16:pos + 20])[0]
                 elif cid == b"data":
-                    data_size = size
+                    data_size = chunk or (size - pos - 8)
                     break
-                pos += 8 + size + (size & 1)
-            if byte_rate:
+                pos += 8 + chunk + (chunk & 1)
+            if byte_rate and data_size:
                 return int(data_size / byte_rate * 1000)
-        size = os.path.getsize(full)
-        # 128 kbps como padrao
+        if b"ftyp" in head[:64]:
+            ms = _mp4_duration_ms(head)
+            if ms:
+                return ms
+        ms = _mp3_duration_ms(head, size)
+        if ms:
+            return ms
+        # ultimo recurso: estimativa por tamanho a 128 kbps
         return int(size / 16000 * 1000)
     except Exception:
         return 0

@@ -159,6 +159,7 @@ export async function render(view, ctx) {
       items.push(h("button", { class: "btn danger sm", onClick: () => confirmStop(campaign) },
         h("span", { html: icon("stop", 14) }), "Parar"));
     }
+    items.push(h("button", { class: "btn ghost sm", onClick: () => openForm(campaign) }, "Editar"));
     items.push(h("button", { class: "btn ghost sm", onClick: () => openDetail(campaign.id) }, "Detalhes"));
     if (campaign.status !== "draft") {
       items.push(h("button", { class: "btn ghost sm", onClick: () => exportCsv(campaign) },
@@ -188,7 +189,9 @@ export async function render(view, ctx) {
             h("div", { class: "truncate", style: { fontSize: "14.5px", fontWeight: 640 } }, campaign.name),
             h("div", { class: "dim truncate", style: { fontSize: "11.5px" } },
               `${kindLabel} / ${campaign.list_name || "sem lista"} / ${target}`))),
-        statusPill(campaign.status)),
+        h("div", { class: "row", style: { gap: "8px" } },
+          campaign.single_call ? pill("Avulsa", "info") : null,
+          statusPill(campaign.status))),
       h("div", { style: { display: "grid", gap: "6px" } },
         h("div", { class: "row between", style: { fontSize: "11.5px", color: "var(--text-3)" } },
           h("span", null, `${fmt.num(done)} de ${fmt.num(total)} concluidas`),
@@ -356,7 +359,8 @@ export async function render(view, ctx) {
   }
 
   // ---------------------------------------------------------------- nova campanha
-  async function openCreate() {
+  async function openForm(existing) {
+    const editing = existing && existing.id ? existing : null;
     const settled = await Promise.allSettled([
       get("/app/lists"), get("/app/audios"), get("/app/numbers"), get("/app/campaigns"),
     ]);
@@ -452,6 +456,30 @@ export async function render(view, ctx) {
       }));
 
     const errEl = h("div", { style: { color: "var(--bad)", fontSize: "12.5px", minHeight: "16px" } });
+
+    if (editing) {
+      nameInput.value = editing.name || "";
+      if (editing.kind === "live") applyKind("live");
+      if (editing.list_id) listSelect.value = String(editing.list_id);
+      if (editing.audio_id) audioSelect.value = String(editing.audio_id);
+      if (editing.number_id) numberSelect.value = String(editing.number_id);
+      ring.value = String(Math.round((Number(editing.ring_ms) || 25000) / 1000));
+      ringOut.textContent = `${ring.value}s`;
+      intervalMin.value = String(editing.interval_min || 20);
+      intervalMax.value = String(editing.interval_max || 60);
+      windowStart.value = editing.window_start || "09:00";
+      windowEnd.value = editing.window_end || "18:00";
+      dailyCap.value = String(editing.daily_cap || 0);
+      retry.checked = Boolean(editing.retry_no_answer);
+      recordAudio.checked = Number(editing.record_audio) !== 0;
+      const savedDays = Array.isArray(editing.days) ? editing.days.map(Number) : [];
+      dayInputs.forEach((day) => { day.input.checked = savedDays.includes(day.value); });
+      const savedRules = editing.post_rules || {};
+      RULES.forEach(([key]) => {
+        if (savedRules[key]) ruleInputs[key].value = savedRules[key];
+      });
+      if (editing.remarketing_campaign_id) remarkSelect.value = String(editing.remarketing_campaign_id);
+    }
 
     const baseSection = section("1. O que vai ser dito", [
       field("Nome da campanha", nameInput, "Aparece no painel e nos relatorios."),
@@ -557,15 +585,17 @@ export async function render(view, ctx) {
     }
 
     const modalRef = modal({
-      title: "Nova campanha",
-      sub: "Quatro etapas: audio, publico, ritmo e mensagens",
+      title: editing ? "Editar campanha" : "Nova campanha",
+      sub: editing
+        ? "As mudancas valem para as ligacoes que ainda vao acontecer"
+        : "Quatro etapas: audio, publico, ritmo e mensagens",
       wide: true,
       body: h("div", { class: "stack", style: { gap: "16px" } },
         steps, baseSection, audienceSection, rhythmSection, rulesSection, errEl),
       actions: [
         { label: "Cancelar", kind: "ghost" },
         {
-          label: "Criar campanha",
+          label: editing ? "Salvar alteracoes" : "Criar campanha",
           kind: "primary",
           onClick: async () => {
             const problem = validate();
@@ -576,12 +606,17 @@ export async function render(view, ctx) {
             const button = errEl.closest(".modal")?.querySelector(".modal-foot .btn.primary");
             if (button) button.disabled = true;
             try {
-              await post("/app/campaigns", payload());
-              toast("Campanha criada", { kind: "ok" });
+              if (editing) {
+                await api(`/app/campaigns/${editing.id}`, { method: "PATCH", body: payload() });
+                toast("Campanha atualizada", { kind: "ok" });
+              } else {
+                await post("/app/campaigns", payload());
+                toast("Campanha criada", { kind: "ok" });
+              }
               lastSig = "";
               await load();
             } catch (err) {
-              errEl.textContent = err.message || "Nao foi possivel criar";
+              errEl.textContent = err.message || "Nao foi possivel salvar";
               if (button) button.disabled = false;
               return false;
             }
@@ -592,6 +627,8 @@ export async function render(view, ctx) {
     });
     createModalRef = modalRef;
   }
+
+  const openCreate = () => openForm(null);
 
 
   // ---------------------------------------------------------------- polling

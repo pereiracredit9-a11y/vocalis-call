@@ -178,6 +178,7 @@ export async function render(view, ctx) {
   const activitySig = { value: "" };
   const campaignSig = { value: "" };
   const recentSig = { value: "" };
+  const replySig = { value: "" };
 
   // ------------------------------------------------------------ nos
   const heroStatus = h("span", { class: "dash-status-copy" }, "carregando a operacao...");
@@ -254,6 +255,8 @@ export async function render(view, ctx) {
   const recentSub = h("div", { class: "sub" }, "carregando...");
   const campaignHost = h("div", { class: "camp-list" });
   const liveHost = h("div", { class: "live-list" });
+  const replyHost = h("div", { class: "reply-dash" });
+  const replyState = h("span", { class: "pill idle" }, "—");
 
   // ------------------------------------------------------------ cabecalho
   const searchInput = h("input", {
@@ -340,6 +343,12 @@ export async function render(view, ctx) {
   );
 
   // ------------------------------------------------------------ placar
+  const rateTile = h("b", null, "0%");
+  const listenedTile = h("b", null, "0%");
+  const ringTile = h("b", null, "0s");
+  const metricTile = (label, value) => h("div", { class: "score-metric" },
+    h("span", { class: "score-metric-lbl" }, label), value);
+
   const scorePanel = h("section", { class: "card dash-card score-panel" },
     h("div", { class: "dash-card-head" },
       h("div", null,
@@ -347,7 +356,12 @@ export async function render(view, ctx) {
         h("div", { class: "sub" }, "qualidade das chamadas")),
       scoreGrade),
     h("div", { class: "dash-card-body" },
-      ring,
+      h("div", { class: "score-hero" },
+        h("div", { class: "score-ring-wrap" }, h("span", { class: "score-halo" }), ring),
+        h("div", { class: "score-metrics" },
+          metricTile("Atendimento", rateTile),
+          metricTile("Audio completo", listenedTile),
+          metricTile("Toque medio", ringTile))),
       h("div", { class: "dl" },
         h("div", { class: "dl-row" },
           h("i", { class: "dl-dot blue" }), h("span", null, "Feitas"), madeVal),
@@ -401,6 +415,17 @@ export async function render(view, ctx) {
     h("div", { class: "dash-card-body tight" }, campaignHost),
   );
 
+  // ------------------------------------------------------------ respostas automaticas
+  const replyPanel = h("section", { class: "card dash-card reply-panel" },
+    h("div", { class: "dash-card-head" },
+      h("div", null,
+        h("h3", null, "Respostas automaticas"),
+        h("div", { class: "sub" }, "quem voce ligou e voltou a falar")),
+      h("div", { class: "dash-head-tools" }, replyState,
+        h("a", { class: "dash-quiet-link", href: "#/respostas" }, "Ajustar"))),
+    h("div", { class: "dash-card-body tight" }, replyHost),
+  );
+
   // ------------------------------------------------------------ recentes
   const recentPanel = h("section", { class: "card dash-card recent-panel" },
     h("div", { class: "dash-card-head" },
@@ -419,6 +444,7 @@ export async function render(view, ctx) {
         h("div", { class: "dash-main" },
           cards,
           h("div", { class: "dash-mid" }, chartPanel, scorePanel),
+          replyPanel,
           campaignPanel,
           recentPanel),
         h("aside", { class: "dash-side" },
@@ -569,6 +595,11 @@ export async function render(view, ctx) {
     scoreGrade.textContent = grade;
     scoreGrade.className = "pill " + (!hasData ? "idle" : score >= 85 ? "ok" : score >= 70 ? "info" : score >= 50 ? "warn" : "bad");
 
+    rateTile.textContent = fmt.pct(k.answered_rate);
+    listenedTile.textContent = fmt.pct(k.listened_rate);
+    ringTile.textContent = k.avg_ring_ms > 0 ? fmt.dur(k.avg_ring_ms) : "—";
+    ringTile.parentElement.classList.toggle("muted", !(k.avg_ring_ms > 0));
+
     madeVal.textContent = fmt.num(made);
     notMadeVal.textContent = fmt.num(notMade);
     madeBar.style.width = `${total ? (made / total) * 100 : 0}%`;
@@ -608,9 +639,69 @@ export async function render(view, ctx) {
     }));
   }
 
+  function paintReplyCard(data) {
+    const cfg = (data && data.config) || {};
+    const rows = (data && Array.isArray(data.log)) ? data.log : [];
+    const enabled = !!cfg.enabled;
+    replyState.textContent = enabled ? "Ativa" : "Desligada";
+    replyState.className = "pill " + (enabled ? "ok" : "idle");
+
+    const todayKey = new Date().toDateString();
+    const todayRows = rows.filter((row) => row.sent_at && new Date(row.sent_at).toDateString() === todayKey);
+    const sent = todayRows.filter((row) => row.status === "sent").length;
+    const pending = todayRows.filter((row) => row.status === "pending").length;
+    const failed = todayRows.filter((row) => row.status === "failed").length;
+    const last = rows[0] || null;
+
+    const sig = [enabled, sent, pending, failed, cfg.delay_seconds, cfg.audio_id, cfg.document_id,
+      last && last.id, last && last.status].join("|");
+    if (replySig.value === sig) return;
+    replySig.value = sig;
+
+    const stat = (label, value, tone) => h("div", { class: `reply-stat ${tone || ""}` },
+      h("span", { class: "reply-stat-lbl" }, label),
+      h("b", null, fmt.num(value)));
+
+    const parts = [];
+    if (cfg.text) parts.push("mensagem");
+    if (data && data.audio) parts.push("audio");
+    if (data && data.document) parts.push("PDF");
+    const footParts = [];
+    if (parts.length) footParts.push(parts.join(" + "));
+    footParts.push(`atraso de ${fmt.num(cfg.delay_seconds == null ? 15 : cfg.delay_seconds)}s`);
+    if (enabled) footParts.push(cfg.only_called !== false ? "so quem foi chamado" : "qualquer contato");
+
+    replyHost.replaceChildren(
+      h("div", { class: "reply-stats" },
+        stat("Enviadas hoje", sent, "ok"),
+        stat("Na fila", pending, "warn"),
+        stat("Falharam", failed, failed ? "bad" : "")),
+      last
+        ? h("div", { class: "reply-last" },
+            h("span", { class: "avatar sm tone-a" }, fmt.initials(last.contact_name, last.phone)),
+            h("div", { class: "reply-last-main" },
+              h("b", { class: "truncate" }, last.contact_name || fmt.phone(last.phone)),
+              h("span", { class: "dim" }, fmt.phone(last.phone))),
+            resultPillSafe(last.status),
+            h("span", { class: "dim nowrap", style: { fontSize: "11px" } }, fmt.ago(last.sent_at)))
+        : h("div", { class: "reply-empty" },
+            h("span", { html: icon("message", 16) }),
+            h("span", null, enabled
+              ? "Nenhuma resposta ainda. Quando um contato chamado escrever, o envio aparece aqui."
+              : "Resposta automatica desligada. Ligue para responder quem chamou.")),
+      h("div", { class: "reply-foot" }, footParts.join(" · ")),
+    );
+  }
+
+  function resultPillSafe(status) {
+    if (status === "failed") return pill("Falhou", "bad");
+    if (status === "pending") return pill("Pendente", "warn");
+    return pill("Enviada", "ok");
+  }
+
   function paintCampaigns(list) {
     const rows = Array.isArray(list) ? list : [];
-    const sig = rows.map((c) => `${c.id}:${c.status}:${c.done}:${c.total}`).join("|");
+    const sig = rows.map((c) => `${c.id}:${c.status}:${c.done}:${c.total}:${c.single_call || 0}`).join("|");
     if (campaignSig.value === sig) return;
     campaignSig.value = sig;
 
@@ -621,23 +712,45 @@ export async function render(view, ctx) {
         h("a", { class: "btn primary sm", href: "#/campanhas", style: { marginTop: "4px" } }, "Criar campanha")));
       return;
     }
-    campaignHost.replaceChildren(...rows.slice(0, 4).map((c) => {
+
+    const batches = rows.filter((c) => !c.single_call);
+    const singles = rows.filter((c) => c.single_call);
+
+    const campRow = (c, isSingle) => {
       const total = n(c.total);
       const done = n(c.done);
       const progress = c.progress !== undefined && c.progress !== null
         ? n(c.progress)
         : (total ? (done / total) * 100 : 0);
       const st = CAMPAIGN_STATUS[c.status] || { label: String(c.status || "—"), kind: "idle" };
-      return h("div", { class: "camp-row" },
+      const cleanName = String(c.name || "Campanha").replace(/^(Ligacao avulsa:|Avulsa\s*[·:—-])\s*/i, "");
+      const title = isSingle ? (cleanName || "Ligacao avulsa") : (c.name || "Campanha");
+      return h("div", { class: `camp-row${isSingle ? " single" : ""}` },
+        h("span", { class: `camp-ico${isSingle ? " solo" : ""}`, html: icon(isSingle ? "phone" : "megaphone", 14) }),
         h("div", { class: "camp-main" },
-          h("b", { class: "truncate" }, c.name || "Campanha"),
-          h("span", null, `${fmt.num(done)} de ${fmt.num(total)} ligacoes`)),
+          h("b", { class: "truncate" }, title),
+          h("span", null, isSingle
+            ? `${fmt.num(done)} de ${fmt.num(total)} ligacoes avulsas`
+            : `${fmt.num(done)} de ${fmt.num(total)} ligacoes`)),
         h("div", { class: "camp-bar" }, h("i", { style: { width: `${Math.min(100, progress)}%` } })),
         h("span", { class: `pill ${st.kind}` }, st.label),
         h("a", { class: "camp-go", href: "#/campanhas", "aria-label": "Abrir campanha" },
           h("span", { html: icon("arrow", 14) })),
       );
-    }));
+    };
+
+    const nodes = batches.slice(0, 4).map((c) => campRow(c, false));
+    if (singles.length) {
+      if (nodes.length) nodes.push(h("div", { class: "camp-divider" }, "Ligacoes avulsas"));
+      else nodes.push(h("div", { class: "camp-divider" }, "Ligacoes avulsas"));
+      nodes.push(...singles.slice(0, 3).map((c) => campRow(c, true)));
+    }
+    if (!nodes.length) {
+      nodes.push(emptyState(icon("megaphone", 28), "Nenhuma campanha ainda",
+        "Monte uma campanha com lista, audio e janela de horario para disparar em lote.",
+        h("a", { class: "btn primary sm", href: "#/campanhas", style: { marginTop: "4px" } }, "Criar campanha")));
+    }
+    campaignHost.replaceChildren(...nodes);
   }
 
   function paintRecent(list) {
@@ -772,6 +885,7 @@ export async function render(view, ctx) {
   async function refresh() {
     const summary = await get("/app/dashboard/summary");
     const live = await get("/app/dashboard/live").catch(() => ({ calls: [] }));
+    const autoreply = await get("/app/autoreply").catch(() => null);
     if (!alive) return;
     cache = { recent: summary.recent || [], summary };
     const now = Date.now();
@@ -781,6 +895,7 @@ export async function render(view, ctx) {
     paintChart(summary);
     paintActivity(summary);
     paintScore(summary);
+    paintReplyCard(autoreply);
     paintCampaigns(summary.campaigns);
     paintRecent(cache.recent);
     paintLive(normalizeLive(Array.isArray(live.calls) ? live.calls : [], now));

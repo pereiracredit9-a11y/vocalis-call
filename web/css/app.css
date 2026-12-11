@@ -1158,6 +1158,46 @@ body {
 .dl-track i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #2563eb, #60a5fa); transition: width .5s ease; }
 .dl-track i.slate { background: #334155; }
 .score-note { font-size: 10.8px; color: var(--text-3); text-align: center; line-height: 1.6; }
+.score-panel .dash-card-body { display: grid; gap: 14px; padding-top: 10px; }
+.score-hero { display: flex; align-items: center; justify-content: center; gap: 16px; flex-wrap: wrap; }
+.score-ring-wrap { position: relative; display: grid; place-items: center; flex: none; }
+.score-halo {
+  position: absolute; inset: -16px; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle at 50% 44%, rgba(59, 130, 246, .2), rgba(59, 130, 246, 0) 68%);
+}
+.score-metrics { display: grid; gap: 8px; flex: 1; min-width: 138px; }
+.score-metric {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+  padding: 9px 12px; border-radius: 12px;
+  background: linear-gradient(180deg, rgba(59, 130, 246, .12), rgba(59, 130, 246, .02));
+  border: 1px solid rgba(96, 165, 250, .18);
+}
+.score-metric b { font-size: 15px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.score-metric-lbl { font-size: 9.5px; letter-spacing: .09em; text-transform: uppercase; color: var(--text-3); }
+.score-metric.muted b { color: var(--text-3); }
+
+/* ---------- respostas automaticas no painel ---------- */
+.dash-head-tools { display: flex; align-items: center; gap: 10px; flex: none; }
+.reply-panel .dash-card-body { padding: 0 18px 14px; }
+.reply-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding: 12px 0 10px; }
+.reply-stat {
+  display: grid; gap: 3px; padding: 11px 12px; border-radius: 13px;
+  background: rgba(255, 255, 255, .03); border: 1px solid rgba(255, 255, 255, .06);
+}
+.reply-stat-lbl { font-size: 9.5px; letter-spacing: .09em; text-transform: uppercase; color: var(--text-3); }
+.reply-stat b { font-size: 19px; font-weight: 720; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.reply-stat.ok b { color: #7ee2b8; }
+.reply-stat.warn b { color: #f6c96a; }
+.reply-stat.bad b { color: #ff9b9b; }
+.reply-last { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line-soft); }
+.reply-last-main { display: grid; gap: 1px; min-width: 0; flex: 1; }
+.reply-last-main b { font-size: 12.5px; font-weight: 620; }
+.reply-last-main span { font-size: 11px; }
+.reply-empty {
+  display: flex; align-items: center; gap: 8px; color: var(--text-3);
+  font-size: 11.5px; padding: 12px 0; border-top: 1px solid var(--line-soft);
+}
+.reply-foot { font-size: 10.8px; color: var(--text-3); padding-top: 2px; }
 
 /* ---------- campanhas ---------- */
 .camp-list { display: grid; padding: 2px 18px 10px; }
@@ -1168,6 +1208,18 @@ body {
 .camp-main span { font-size: 11px; color: var(--text-3); }
 .camp-bar { width: 112px; height: 6px; flex: none; border-radius: 999px; background: rgba(255, 255, 255, .07); overflow: hidden; }
 .camp-bar i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #2563eb, #60a5fa); transition: width .5s ease; }
+.camp-ico {
+  width: 26px; height: 26px; flex: none; display: grid; place-items: center; border-radius: 9px;
+  color: #93c5fd; background: rgba(59, 130, 246, .12); border: 1px solid rgba(96, 165, 250, .18);
+}
+.camp-ico.solo { color: #c7d6ee; background: rgba(255, 255, 255, .05); border-color: rgba(255, 255, 255, .09); }
+.camp-row.single .camp-main b { font-weight: 560; color: var(--text-2); }
+.camp-row.single .camp-bar { background: rgba(255, 255, 255, .05); }
+.camp-row.single .camp-bar i { background: linear-gradient(90deg, #3f5d86, #7f9bc4); }
+.camp-divider {
+  margin: 6px 0 0; padding-top: 10px; border-top: 1px solid var(--line-soft);
+  font-size: 9.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--text-3);
+}
 .camp-go { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border-radius: 10px; color: var(--text-3); border: 1px solid transparent; }
 .camp-go:hover { color: #93c5fd; border-color: rgba(59, 130, 246, .3); background: rgba(59, 130, 246, .1); }
 .campaign-panel .empty { padding: 26px 12px; }

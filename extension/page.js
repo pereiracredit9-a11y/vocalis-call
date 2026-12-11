@@ -203,7 +203,8 @@
       mic: await micPermission(),
       activated: !!(navigator.userActivation && navigator.userActivation.hasBeenActive),
       audioActive: !!(sharedContext && sharedContext.state === "running"),
-      calling: !!activeCall
+      calling: !!activeCall,
+      inboundHook: !!(window.WPP && window.WPP.__vocalisInbound)
     });
   }
 
@@ -1036,14 +1037,36 @@
     return { ok: true, sent: sent };
   }
 
-  function onNewMessage(msg) {
+  const seenInbound = new Set();
+
+  async function phoneOfChat(chatId) {
+    const W = window.WPP;
+    const raw = String(chatId || "");
+    let digits = raw.replace(/\D/g, "");
+    if (/@lid/i.test(raw) && W && W.contact && typeof W.contact.getPnLidEntry === "function") {
+      try {
+        const entry = await W.contact.getPnLidEntry(raw);
+        const pn = entry && entry.phoneNumber && entry.phoneNumber.id;
+        if (pn) digits = String(pn).replace(/\D/g, "");
+      } catch (err) {
+        /* sem o numero na cache: o servidor tenta casar pelo @lid */
+      }
+    }
+    return digits;
+  }
+
+  async function onNewMessage(msg) {
     try {
       if (!msg || !msg.id) return;
       if (msg.id.fromMe) return;
       if (msg.isStatusV3 || msg.isNotification) return;
       const chatId = chatKeyOf(msg);
       if (!chatId || chatId.includes("@g.us") || chatId.includes("status@") || chatId.includes("broadcast")) return;
-      const phone = String(chatId.split("@")[0] || "").replace(/\D/g, "");
+      const key = String(msg.id._serialized || msg.id.id || msg.id) + "|" + chatId;
+      if (seenInbound.has(key)) return;
+      seenInbound.add(key);
+      if (seenInbound.size > 400) seenInbound.clear();
+      const phone = await phoneOfChat(chatId);
       post({ kind: "inbound", chatId: chatId, phone: phone, preview: String(msg.body || "").slice(0, 120) });
     } catch (err) {
       /* evento em formato inesperado */
@@ -1065,9 +1088,8 @@
   }
 
   hookInbound();
-  const inboundTimer = setInterval(() => {
-    if (hookInbound()) clearInterval(inboundTimer);
-  }, 3000);
+  // o WPP carrega depois e pode ser recriado; o gancho e idempotente
+  setInterval(hookInbound, 5000);
 
   function startCall(jobId, opts) {
     if (activeCall) {

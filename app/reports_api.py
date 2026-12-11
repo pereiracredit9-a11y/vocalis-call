@@ -135,13 +135,26 @@ def dashboard_summary(ctx):
     )
 
     answered_case = _answered_case()
+    # calls e jobs: a mesma ligacao pode estar registrada nos dois lugares
     kpi_row = core.q1(
-        "SELECT COUNT(*) AS calls,"
-        f" COALESCE(SUM({answered_case}),0) AS answered,"
-        " COALESCE(SUM(CASE WHEN result='listened' THEN 1 ELSE 0 END),0) AS listened,"
-        " AVG(CASE WHEN ring_ms>0 THEN ring_ms END) AS avg_ring "
-        "FROM calls WHERE user_id=? AND substr(ended_at,1,10)=?",
-        (uid, today),
+        """
+        WITH base AS (
+            SELECT c.id, c.result, c.ring_ms
+              FROM calls c
+             WHERE c.user_id=? AND date(c.ended_at,'localtime')=?
+            UNION ALL
+            SELECT j.id, j.result, j.ring_ms
+              FROM jobs j
+             WHERE j.user_id=? AND j.status='done' AND date(j.ended_at,'localtime')=?
+               AND NOT EXISTS (SELECT 1 FROM calls c2 WHERE c2.job_id=j.id AND c2.user_id=j.user_id)
+        )
+        SELECT COUNT(*) AS calls,
+               COALESCE(SUM(%s),0) AS answered,
+               COALESCE(SUM(CASE WHEN result='listened' THEN 1 ELSE 0 END),0) AS listened,
+               AVG(CASE WHEN ring_ms>0 THEN ring_ms END) AS avg_ring
+          FROM base
+        """ % answered_case,
+        (uid, today, uid, today),
     ) or {}
     total_row = core.q1("SELECT COUNT(*) AS n FROM calls WHERE user_id=?", (uid,)) or {}
 
@@ -151,7 +164,7 @@ def dashboard_summary(ctx):
         " COALESCE(SUM(CASE WHEN status='done' THEN 1 ELSE 0 END),0) AS done,"
         " COALESCE(SUM(CASE WHEN status IN ('skipped','failed') THEN 1 ELSE 0 END),0) AS missed"
         " FROM jobs WHERE user_id=?"
-        " AND (substr(created_at,1,10)=? OR substr(ended_at,1,10)=?)",
+        " AND (date(created_at,'localtime')=? OR date(ended_at,'localtime')=?)",
         (uid, today, today),
     ) or {}
     pending_row = core.q1(
@@ -198,9 +211,9 @@ def dashboard_summary(ctx):
         _dt.date.fromisoformat(today) - _dt.timedelta(days=13)
     ).isoformat()
     grouped = core.q(
-        "SELECT substr(ended_at,1,10) AS day, COUNT(*) AS calls,"
+        "SELECT date(ended_at,'localtime') AS day, COUNT(*) AS calls,"
         f" COALESCE(SUM({answered_case}),0) AS answered "
-        "FROM calls WHERE user_id=? AND substr(ended_at,1,10)>=? "
+        "FROM calls WHERE user_id=? AND date(ended_at,'localtime')>=? "
         "GROUP BY day ORDER BY day",
         (uid, first_day),
     )
@@ -234,7 +247,7 @@ def dashboard_summary(ctx):
 
     result_rows = core.q(
         "SELECT COALESCE(result,'') AS result, COUNT(*) AS n FROM calls"
-        " WHERE user_id=? AND substr(ended_at,1,10)=?"
+        " WHERE user_id=? AND date(ended_at,'localtime')=?"
         " GROUP BY COALESCE(result,'') ORDER BY n DESC",
         (uid, today),
     )
@@ -245,12 +258,12 @@ def dashboard_summary(ctx):
     } for r in result_rows]
 
     campaign_rows = core.q(
-        "SELECT cp.id, cp.name, cp.status, cp.created_at,"
+        "SELECT cp.id, cp.name, cp.status, cp.created_at, cp.single_call,"
         " COUNT(j.id) AS total,"
         " COALESCE(SUM(CASE WHEN j.ended_at IS NOT NULL"
         "   OR j.status NOT IN ('queued','running') THEN 1 ELSE 0 END),0) AS done "
         "FROM campaigns cp LEFT JOIN jobs j ON j.campaign_id=cp.id "
-        "WHERE cp.user_id=? GROUP BY cp.id ORDER BY cp.id DESC LIMIT 6",
+        "WHERE cp.user_id=? GROUP BY cp.id ORDER BY cp.id DESC LIMIT 14",
         (uid,),
     )
     campaigns = []
@@ -261,6 +274,7 @@ def dashboard_summary(ctx):
             "id": r["id"],
             "name": r.get("name") or "",
             "status": r.get("status") or "draft",
+            "single_call": _int(r.get("single_call")),
             "total": total,
             "done": done,
             "progress": int(round(done / total * 100)) if total else 0,

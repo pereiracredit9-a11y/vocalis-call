@@ -512,6 +512,7 @@ async function probeWa() {
     mic: (page && page.mic) || "unknown",
     micSetting: (page && page.mic) || "unknown",
     audioActive: !!(page && page.audioActive),
+    inboundHook: !!(page && page.inboundHook),
     detail: (page && page.detail) || (phase === "qr" ? "Leia o QR na aba do WhatsApp Web." : null)
   });
 

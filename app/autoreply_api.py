@@ -186,6 +186,25 @@ def _validate(table: str, pk: int, user_id: int, label: str) -> None:
         raise core.HttpError(400, f"{label} nao encontrado", "invalid_" + table.rstrip("s"))
 
 
+def _phone_variants(raw: str) -> set[str]:
+    """Formas comuns do mesmo numero: com/sem 55 e com/sem o nono digito."""
+    digits = core.normalize_phone(raw or "")
+    out = {digits} if digits else set()
+    for d in list(out):
+        if d.startswith("55") and len(d) >= 12:
+            out.add(d[2:])
+    for d in list(out):
+        if len(d) == 11:
+            out.add(d[:2] + d[3:])
+        elif len(d) == 10:
+            out.add(d[:2] + "9" + d[2:])
+        elif len(d) == 13 and d.startswith("55"):
+            out.add(d[:4] + d[5:])
+        elif len(d) == 12 and d.startswith("55"):
+            out.add(d[:4] + "9" + d[4:])
+    return {v for v in out if v}
+
+
 def _find_contact(user_id: int, chat_id: str, phone: str) -> dict | None:
     if chat_id:
         row = core.q1(
@@ -198,11 +217,18 @@ def _find_contact(user_id: int, chat_id: str, phone: str) -> dict | None:
         if row:
             return row
 
-    digits = core.normalize_phone(phone or "")
-    if digits:
-        row = core.q1("SELECT * FROM contacts WHERE user_id=? AND phone=?", (user_id, digits))
+    variants = sorted(_phone_variants(phone) | _phone_variants(chat_id.split("@", 1)[0] if chat_id else ""))
+    if variants:
+        marks = ",".join("?" for _ in variants)
+        row = core.q1(
+            f"SELECT * FROM contacts WHERE user_id=? AND phone IN ({marks}) ORDER BY id LIMIT 1",
+            (user_id, *variants),
+        )
         if row:
             return row
+
+    digits = core.normalize_phone(phone or (chat_id.split("@", 1)[0] if chat_id else ""))
+    if digits:
         tail = digits[-8:]
         row = core.q1(
             "SELECT * FROM contacts WHERE user_id=? AND phone LIKE ? ORDER BY id LIMIT 1",
@@ -210,18 +236,32 @@ def _find_contact(user_id: int, chat_id: str, phone: str) -> dict | None:
         )
         if row:
             return row
-
-    if chat_id:
-        digits = core.normalize_phone(chat_id.split("@", 1)[0])
-        if digits:
-            return core.q1("SELECT * FROM contacts WHERE user_id=? AND phone=?", (user_id, digits))
     return None
 
 
-def _was_called(user_id: int, contact_id: int) -> bool:
+def _was_called(user_id: int, contact: dict) -> bool:
+    contact_id = int(contact["id"])
     if core.q1("SELECT 1 FROM calls WHERE user_id=? AND contact_id=? LIMIT 1", (user_id, contact_id)):
         return True
-    return bool(core.q1("SELECT 1 FROM jobs WHERE user_id=? AND contact_id=? LIMIT 1", (user_id, contact_id)))
+    if core.q1("SELECT 1 FROM jobs WHERE user_id=? AND contact_id=? LIMIT 1", (user_id, contact_id)):
+        return True
+
+    # ligacao manual ou job antigo sem contact_id: casa pelo telefone
+    variants = sorted(_phone_variants(contact.get("phone") or ""))
+    if variants:
+        marks = ",".join("?" for _ in variants)
+        if core.q1(
+            f"SELECT 1 FROM calls WHERE user_id=? AND phone IN ({marks}) LIMIT 1",
+            (user_id, *variants),
+        ):
+            return True
+        if core.q1(
+            f"SELECT 1 FROM jobs j JOIN contacts c ON c.id=j.contact_id "
+            f"WHERE j.user_id=? AND c.phone IN ({marks}) LIMIT 1",
+            (user_id, *variants),
+        ):
+            return True
+    return False
 
 
 def _render(text: str, contact: dict) -> str:
@@ -240,27 +280,21 @@ def _render(text: str, contact: dict) -> str:
     return out.strip()
 
 
-@core.post(r"/api/internal/worker/inbound", login=False)
-def worker_inbound(ctx):
-    """Chamado pela extensao quando chega mensagem de um contato."""
-    user = _auth(ctx)
-    uid = int(user["id"])
-    cfg = _config(uid)
+def _decide(uid: int, cfg: dict, chat_id: str, phone: str, *, consume: bool) -> dict:
+    """Decide se esta mensagem merece resposta. `consume` grava o log e trava a duplicata."""
     if not int(cfg["enabled"] or 0):
-        return 200, {"reply": None, "reason": "disabled"}
+        return {"reply": None, "reason": "disabled"}
 
-    body = ctx.body or {}
-    chat_id = str(body.get("chat_id") or "").strip()
-    phone = str(body.get("phone") or "").strip()
     if chat_id and ("@g.us" in chat_id or "status@" in chat_id or "broadcast" in chat_id):
-        return 200, {"reply": None, "reason": "group"}
+        return {"reply": None, "reason": "group"}
 
     contact = _find_contact(uid, chat_id, phone)
     if not contact:
-        return 200, {"reply": None, "reason": "unknown_contact"}
+        return {"reply": None, "reason": "unknown_contact"}
 
-    if int(cfg["only_called"] or 0) and not _was_called(uid, int(contact["id"])):
-        return 200, {"reply": None, "reason": "not_called"}
+    called = _was_called(uid, contact)
+    if int(cfg["only_called"] or 0) and not called:
+        return {"reply": None, "reason": "not_called", "contact": contact}
 
     from datetime import datetime, timedelta, timezone
 
@@ -272,7 +306,7 @@ def worker_inbound(ctx):
         "AND status != 'failed' LIMIT 1",
         (uid, int(contact["id"]), cooldown),
     ):
-        return 200, {"reply": None, "reason": "duplicate"}
+        return {"reply": None, "reason": "duplicate", "contact": contact}
 
     repeat = int(cfg["repeat_hours"] or 0)
     if repeat > 0:
@@ -283,35 +317,39 @@ def worker_inbound(ctx):
             (uid, int(contact["id"]), limit),
         )
         if recent:
-            return 200, {"reply": None, "reason": "recent"}
+            return {"reply": None, "reason": "recent", "contact": contact}
 
     audio = _audio(uid, cfg["audio_id"])
     document = _document(uid, cfg["document_id"])
     text = _render(str(cfg["text"] or ""), contact)
     if not text and not audio and not document:
-        return 200, {"reply": None, "reason": "empty"}
+        return {"reply": None, "reason": "empty", "contact": contact}
 
-    log_id = core.ex(
-        "INSERT INTO auto_reply_log(user_id,contact_id,chat_id,phone,sent_at,status,error) "
-        "VALUES(?,?,?,?,?,'pending','')",
-        (
+    log_id = None
+    if consume:
+        log_id = core.ex(
+            "INSERT INTO auto_reply_log(user_id,contact_id,chat_id,phone,sent_at,status,error) "
+            "VALUES(?,?,?,?,?,'pending','')",
+            (
+                uid,
+                int(contact["id"]),
+                chat_id,
+                core.normalize_phone(phone or chat_id.split("@", 1)[0]),
+                core.now_iso(),
+            ),
+        )
+        core.log_event(
             uid,
-            int(contact["id"]),
-            chat_id,
-            core.normalize_phone(phone or chat_id.split("@", 1)[0]),
-            core.now_iso(),
-        ),
-    )
-    core.log_event(
-        uid,
-        "autoreply_sent",
-        f"Resposta automatica para {contact.get('name') or contact.get('phone')}",
-        contact_id=int(contact["id"]),
-        chat_id=chat_id,
-        log_id=log_id,
-    )
+            "autoreply_sent",
+            f"Resposta automatica para {contact.get('name') or contact.get('phone')}",
+            contact_id=int(contact["id"]),
+            chat_id=chat_id,
+            log_id=log_id,
+        )
 
-    return 200, {
+    return {
+        "reason": "ok",
+        "contact": contact,
         "reply": {
             "log_id": log_id,
             "contact_id": int(contact["id"]),
@@ -320,7 +358,65 @@ def worker_inbound(ctx):
             "delay_ms": int(cfg["delay_seconds"] or 0) * 1000,
             "audio": audio,
             "document": document,
-        }
+        },
+    }
+
+
+@core.post(r"/api/internal/worker/inbound", login=False)
+def worker_inbound(ctx):
+    """Chamado pela extensao quando chega mensagem de um contato."""
+    user = _auth(ctx)
+    uid = int(user["id"])
+    body = ctx.body or {}
+    out = _decide(
+        uid,
+        _config(uid),
+        str(body.get("chat_id") or "").strip(),
+        str(body.get("phone") or "").strip(),
+        consume=True,
+    )
+    return 200, {"reply": out["reply"], "reason": out["reason"]}
+
+
+@core.post(r"/api/app/autoreply/test")
+def test_autoreply(ctx):
+    """Teste seco: responde se este contato receberia a mensagem agora."""
+    uid = ctx.user_id
+    body = ctx.body or {}
+    phone = str(body.get("phone") or "").strip()
+    chat_id = str(body.get("chat_id") or "").strip()
+    if not phone and not chat_id:
+        raise core.HttpError(400, "Informe o telefone para testar.", "missing_phone")
+
+    cfg = _config(uid)
+    out = _decide(uid, cfg, chat_id, phone, consume=False)
+    contact = out.get("contact") or {}
+    reasons = {
+        "ok": "Vai responder este contato.",
+        "disabled": "A resposta automatica esta desligada.",
+        "group": "Grupos nao recebem resposta.",
+        "unknown_contact": "Contato nao esta na base. Importe a lista ou ligue para ele por uma campanha.",
+        "not_called": "Contato existe, mas nao tem ligacao registrada.",
+        "duplicate": "Ja respondeu este contato nos ultimos 90 segundos.",
+        "recent": "Ja respondeu dentro do intervalo configurado.",
+        "empty": "Sem mensagem, audio ou PDF para enviar.",
+    }
+    return 200, {
+        "would_reply": out["reason"] == "ok",
+        "reason": out["reason"],
+        "message": reasons.get(out["reason"], out["reason"]),
+        "contact": (
+            {
+                "id": contact.get("id"),
+                "name": contact.get("name") or "",
+                "phone": core.normalize_phone(contact.get("phone") or ""),
+            }
+            if contact
+            else None
+        ),
+        "called": bool(contact) and _was_called(uid, contact),
+        "enabled": bool(cfg["enabled"]),
+        "only_called": bool(cfg["only_called"]),
     }
 
 

@@ -1307,7 +1307,8 @@
         daily_cap: 0,
         retry_no_answer: 0,
         record_audio: settings.record === false ? 0 : 1,
-        post_rules: {}
+        post_rules: {},
+        single_call: 1
       });
       const id = campaign && campaign.campaign && campaign.campaign.id;
       if (!id) throw new Error("A campanha não foi criada.");
@@ -1512,6 +1513,10 @@
     const saveBtn = h("button", { class: "btn primary block", type: "button" }, icon("check", 15), h("span", { text: "Salvar resposta" }));
     const logList = h("div", { class: "reply-log" });
     const status = h("p", { class: "micro", text: "" });
+    const hookLine = h("p", { class: "micro", text: "Conferindo o WhatsApp Web…" });
+    const testInput = h("input", { placeholder: "11999998888", inputmode: "tel" });
+    const testBtn = h("button", { class: "btn ghost sm", type: "button" }, h("span", { text: "Testar" }));
+    const testOut = h("p", { class: "micro", text: "" });
 
     view.append(
       h("div", { class: "section-head" },
@@ -1529,6 +1534,7 @@
 
         h("label", { class: "field" }, h("span", { text: "Mensagem" }), textArea),
         h("label", { class: "field" }, h("span", { text: "Áudio" }), audioSelect),
+        hookLine,
 
         h("div", { class: "reply-doc" }, docName, docBtn, docClear),
 
@@ -1537,6 +1543,11 @@
           h("label", { class: "field" }, h("span", { text: "Não repetir (h)" }), repeatInput)),
 
         h("label", { class: "reply-check" }, onlyCalled, h("span", { text: "Só quem eu liguei e mandou mensagem" })),
+
+        h("div", { class: "reply-row" },
+          h("label", { class: "field" }, h("span", { text: "Testar número" }), testInput),
+          testBtn),
+        testOut,
 
         saveBtn, fileInput, status),
 
@@ -1551,7 +1562,7 @@
 
     refs.reply = {
       statusPill, toggle, textArea, audioSelect, delayInput, repeatInput,
-      onlyCalled, fileInput, docName, docBtn, docClear, saveBtn, logList, status
+      onlyCalled, fileInput, docName, docBtn, docClear, saveBtn, logList, status, hookLine
     };
 
     toggle.addEventListener("change", () => {
@@ -1761,6 +1772,20 @@
     if (refs.nav) refs.nav.hidden = false;
     updateHome(snapshot);
     updateHeader(snapshot);
+    paintHook(snapshot);
+  }
+
+  function paintHook(snapshot) {
+    const R = refs.reply;
+    if (!R || !R.hookLine) return;
+    const wa = (snapshot && snapshot.wa) || {};
+    const open = wa.phase === "open";
+    const ok = open && !!wa.inboundHook;
+    R.hookLine.textContent = !open
+      ? "Abra o WhatsApp Web para ouvir as mensagens."
+      : ok
+        ? "Ouvindo mensagens diretas do WhatsApp Web."
+        : "WhatsApp Web aberto, mas ainda conectando ao motor de mensagens.";
   }
 
   function act(type) {
