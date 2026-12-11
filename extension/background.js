@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 /* =========================================================================
    Vocalis Call — service worker (Manifest V3)
