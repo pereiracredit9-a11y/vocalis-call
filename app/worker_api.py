@@ -576,6 +576,17 @@ def _queue_info(campaign_id: int, current_job_id: int) -> dict:
     }
 
 
+def _stale_running(stamp) -> bool:
+    """Job 'running' antigo demais e lixo de extensao fechada, nao chamada viva."""
+    try:
+        when = _dt.datetime.fromisoformat(str(stamp))
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=_dt.timezone.utc)
+        return (_dt.datetime.now(_dt.timezone.utc) - when).total_seconds() > 240
+    except Exception:
+        return True
+
+
 @core.post(r"/api/internal/worker/claim", login=False)
 def worker_claim(ctx):
     user = _auth(ctx)
@@ -590,6 +601,20 @@ def worker_claim(ctx):
     now_local = core.local_now()
 
     with core.tx():
+        # trava por conta: dois navegadores logados no mesmo numero nao podem
+        # discar ao mesmo tempo (o WhatsApp so atende uma chamada por vez)
+        busy = core.q1(
+            "SELECT id, COALESCE(started_at, claimed_at) AS stamp FROM jobs"
+            " WHERE user_id=? AND status='running' ORDER BY id DESC LIMIT 1",
+            (user["id"],),
+        )
+        if busy and not _stale_running(busy.get("stamp")):
+            return 200, {
+                "job": None,
+                "next_dial_in_ms": 4000,
+                "busy_job_id": int(busy["id"]),
+            }
+
         choice = None
         wait_ms = 0
         gated: set[int] = set()
