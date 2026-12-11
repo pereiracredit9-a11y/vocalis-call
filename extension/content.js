@@ -384,43 +384,51 @@
         ok = !!(res && res.ok);
         message = (res && res.error) || "";
       } catch (err) {
-        message = "Sem resposta da extensão.";
+        message = "sem resposta da extensão.";
       }
-      quickText(btn, ok ? "Enviado ✓" : "Não enviou");
-      btn.title = ok ? "Enviado na conversa aberta" : message || "Falhou";
+      if (ok) {
+        quickText(btn, "Enviado ✓");
+        btn.title = "Enviado na conversa aberta";
+      } else {
+        const motivo = String(message || "falhou").replace(/\s+/g, " ").trim();
+        quickText(btn, "Falha: " + motivo.slice(0, 26));
+        btn.title = "Não enviou: " + motivo;
+        quickWhyIs("envio falhou: " + motivo);
+      }
       setTimeout(() => {
         quickBusy = false;
         btn.disabled = false;
         btn.style.opacity = "1";
         quickText(btn, quickLabelText);
-      }, 2800);
+        btn.title = quickLabelText + " na conversa aberta";
+      }, 4200);
     });
 
     document.body.appendChild(btn);
     quickPlace(btn);
   }
 
-  async function quickRefresh() {
-    let label = "";
-    let offline = false;
+  async function quickAsk() {
     try {
       const res = await chrome.runtime.sendMessage({ type: "quickInfo" });
-      if (!res) {
-        offline = true;
-        quickWhyIs("a extensão demorou a responder (tento de novo).");
-      } else if (res.ok === false) {
-        offline = true;
-        quickWhyIs("servidor: " + String(res.error || "sem resposta") + ".");
-      } else {
-        label = String(res.label || "");
-        if (!label) quickWhyIs("nada configurado em Responder (texto, áudio ou PDF).");
-      }
+      if (!res) return { offline: true, error: "a extensão demorou a responder" };
+      if (res.ok === false) return { offline: true, error: String(res.error || "sem resposta") };
+      return { offline: false, label: String(res.label || "") };
     } catch (err) {
-      offline = true;
-      quickWhyIs("sem contato com o plano de fundo da extensão.");
+      return { offline: true, error: "sem contato com o plano de fundo da extensão" };
     }
+  }
+
+  async function quickRefresh() {
+    let answer = await quickAsk();
+    // servidor acordando ou deploy: uma segunda tentativa antes de assumir falha
+    if (answer.offline) answer = await quickAsk();
+
+    let label = answer.label || "";
+    if (answer.offline) quickWhyIs("servidor: " + answer.error + ".");
+    else if (!label) quickWhyIs("nada configurado em Responder (texto, áudio ou PDF).");
     // sem servidor o botao aparece mesmo assim: o clique tenta de novo
-    if (offline && !label) label = "Enviar mensagem";
+    if (answer.offline) label = "Enviar mensagem";
 
     if (label !== quickLabelText) {
       quickLabelText = label;

@@ -45,6 +45,7 @@ const SS_LOG = "log";
 const SS_LAST = "last";
 const SS_VENDOR = "vendorStamp";
 const SS_STATS = "stats";
+const SS_QUICK = "quickError";
 
 const EMPTY_WA = {
   tabId: null,
@@ -582,7 +583,7 @@ async function heartbeat(wa) {
         wid: st.wid,
         error: st.error,
         inbound_hook: st.inboundHook ? 1 : 0,
-        diag: st.diag || ""
+        diag: [st.diag || "", await quickDiag()].filter(Boolean).join(" | ").slice(0, 380)
       }
     ]
   };
@@ -856,22 +857,18 @@ async function handleInbound(payload) {
       document = Object.assign({}, reply.document, { dataUrl: await fetchAudioDataUrl(reply.document) });
     }
 
-    const answer = await chrome.tabs.sendMessage(tab.id, {
-      type: "page",
-      method: "sendReply",
-      args: [{
-        chatId: chatId,
-        text: reply.text || "",
-        delayMs: Number(reply.delay_ms) || 0,
-        audio: audio,
-        document: document
-      }]
+    const answer = await sendInTab(tab.id, {
+      chatId: chatId,
+      text: reply.text || "",
+      delayMs: Number(reply.delay_ms) || 0,
+      audio: audio,
+      document: document
     });
     if (!answer || answer.ok === false) throw new Error((answer && answer.error) || "O WhatsApp não confirmou o envio.");
 
     if (logId) await reportInbound(logId, true, "");
     await addLog("Resposta automatica enviada para " + (reply.name || chatId.split("@")[0]) + ".", "ok");
-    return { ok: true, replied: true, sent: (answer && answer.data && answer.data.sent) || [] };
+    return { ok: true, replied: true, sent: (answer && answer.sent) || [] };
   } catch (err) {
     const message = (err && err.message) || String(err);
     if (logId) await reportInbound(logId, false, message);
@@ -915,6 +912,95 @@ async function quickReplyInfo() {
   }
 }
 
+async function quickDiag() {
+  try {
+    const err = await sessionGet(SS_QUICK);
+    if (!err || !err.text) return "";
+    const mins = Math.max(0, Math.round((Date.now() - Number(err.at || 0)) / 60000));
+    return "quick:" + String(err.text).slice(0, 120).replace(/\s+/g, " ") +
+      " (" + (mins < 1 ? "agora" : mins + "min") + ")";
+  } catch (e) {
+    return "";
+  }
+}
+
+async function quickFail(message) {
+  const text = String(message || "falhou").slice(0, 200);
+  await sessionSet({ [SS_QUICK]: { text: text, at: Date.now() } });
+  await addLog("Mensagem rápida: " + text, "warn");
+  return { ok: false, error: text };
+}
+
+/* ------------------------------------------------------------------ *
+ * envio de mensagem pela aba (script proprio, nao depende do page.js
+ * que pode estar velho quando a extensao e recarregada sem F5)
+ * ------------------------------------------------------------------ */
+
+async function sendInTab(tabId, payload) {
+  await chrome.scripting
+    .executeScript({ target: { tabId }, files: ["send.js"], world: "MAIN" })
+    .catch(() => {});
+  let hit = null;
+  try {
+    [hit] = await chrome.scripting.executeScript({
+      target: { tabId },
+      world: "MAIN",
+      func: (data) => {
+        if (typeof window.__vocalisSend !== "function") {
+          return { ok: false, error: "o script de envio não carregou nesta aba." };
+        }
+        return window.__vocalisSend(data);
+      },
+      args: [payload]
+    });
+  } catch (err) {
+    return { ok: false, error: (err && err.message) || String(err) };
+  }
+  const out = hit && hit.result;
+  if (!out) return { ok: false, error: "o WhatsApp não respondeu ao envio." };
+  return out;
+}
+
+async function activeChatInTab(tabId) {
+  try {
+    const [hit] = await chrome.scripting.executeScript({
+      target: { tabId },
+      world: "MAIN",
+      func: () => {
+        try {
+          const W = window.WPP;
+          if (!W || !W.chat) return null;
+          let chat = null;
+          if (typeof W.chat.getActiveChat === "function") chat = W.chat.getActiveChat();
+          if (!chat) {
+            const store = W.whatsapp && W.whatsapp.ChatStore;
+            const list = store && typeof store.getModelsArray === "function"
+              ? store.getModelsArray()
+              : store && typeof store.map === "function" ? store.map((c) => c) : null;
+            chat = (list || []).find((c) => c && c.active) || null;
+          }
+          const id = chat && chat.id && (chat.id._serialized || chat.id);
+          return id ? String(id) : null;
+        } catch (err) {
+          return null;
+        }
+      }
+    });
+    const id = hit && hit.result;
+    return id ? String(id) : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+async function activeChatIdOf(tabId) {
+  const first = await activeChatInTab(tabId);
+  if (first) return first;
+  // a conversa pode estar abrindo: uma segunda leitura resolve
+  await new Promise((done) => setTimeout(done, 700));
+  return await activeChatInTab(tabId);
+}
+
 async function sendQuickReply() {
   try {
     const cfg = await apiGet("/api/app/autoreply");
@@ -924,20 +1010,15 @@ async function sendQuickReply() {
     const hasAudio = !!(audio && audio.url);
     const hasDoc = !!(document && document.url);
     if (!hasAudio && !hasDoc && !text) {
-      return { ok: false, error: "Configure a mensagem em Responder." };
+      return await quickFail("nada configurado em Responder (texto, áudio ou PDF).");
     }
     const tab = await findWaTab();
     if (!tab || tab.id == null) {
-      return { ok: false, error: "Abra o WhatsApp Web nesta maquina." };
+      return await quickFail("a aba do WhatsApp Web não está aberta.");
     }
-    const current = await chrome.tabs.sendMessage(tab.id, {
-      type: "page",
-      method: "activeChat",
-      args: []
-    });
-    const chatId = current && current.ok ? current.data : null;
+    const chatId = await activeChatIdOf(tab.id);
     if (!chatId) {
-      return { ok: false, error: "Abra a conversa de quem voce quer responder." };
+      return await quickFail("nenhuma conversa aberta no WhatsApp Web.");
     }
 
     let audioPayload = null;
@@ -945,26 +1026,21 @@ async function sendQuickReply() {
     if (hasAudio) audioPayload = Object.assign({}, audio, { dataUrl: await fetchAudioDataUrl(audio) });
     if (hasDoc) documentPayload = Object.assign({}, document, { dataUrl: await fetchAudioDataUrl(document) });
 
-    const answer = await chrome.tabs.sendMessage(tab.id, {
-      type: "page",
-      method: "sendReply",
-      args: [{
-        chatId: chatId,
-        text: text,
-        delayMs: 0,
-        audio: audioPayload,
-        document: documentPayload
-      }]
+    const answer = await sendInTab(tab.id, {
+      chatId: chatId,
+      text: text,
+      delayMs: 0,
+      audio: audioPayload,
+      document: documentPayload
     });
     if (!answer || answer.ok === false) {
-      throw new Error((answer && answer.error) || "O WhatsApp nao confirmou o envio.");
+      throw new Error((answer && answer.error) || "o WhatsApp não confirmou o envio.");
     }
+    await sessionSet({ [SS_QUICK]: null });
     await addLog("Mensagem enviada para " + chatId.split("@")[0] + ".", "ok");
-    return { ok: true, sent: (answer.data && answer.data.sent) || [] };
+    return { ok: true, sent: (answer && answer.sent) || [] };
   } catch (err) {
-    const message = (err && err.message) || String(err);
-    await addLog("Falha ao enviar a mensagem: " + message, "warn");
-    return { ok: false, error: message };
+    return await quickFail((err && err.message) || String(err));
   }
 }
 
@@ -998,11 +1074,7 @@ async function flushOutbox(wa) {
       try {
         if (!target) throw new Error("Mensagem sem telefone de destino.");
         const chatId = String(target).includes("@") ? String(target) : String(target) + "@c.us";
-        const answer = await chrome.tabs.sendMessage(tab.id, {
-          type: "page",
-          method: "sendReply",
-          args: [{ chatId: chatId, phone: phone || null, text: item.text }]
-        });
+        const answer = await sendInTab(tab.id, { chatId: chatId, text: item.text });
         if (!answer || answer.ok === false) throw new Error((answer && answer.error) || "O WhatsApp nao confirmou o envio.");
         await api("/api/internal/worker/outbox/" + item.id + "/result", { ok: true });
         await addLog("Mensagem pos-ligacao enviada para " + String(target).split("@")[0] + ".", "ok");

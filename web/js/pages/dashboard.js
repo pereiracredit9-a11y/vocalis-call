@@ -423,6 +423,48 @@ export async function render(view, ctx) {
         h("span", { class: "dim truncate" }, user.email || ""))),
   );
 
+  // ------------------------------------------------------------ espelho (celular)
+  const phoneVer = h("span", { class: "phone-ver" }, "extensão");
+  const phoneSignal = h("span", { class: "phone-signal" }, h("i", { class: "dot" }), "WhatsApp");
+  const phoneCampName = h("div", { class: "phone-camp-name" }, "nenhuma campanha");
+  const phoneCampState = h("span", { class: "phone-camp-state" }, "—");
+  const phoneDone = h("b", null, "0");
+  const phoneTotal = h("span", null, "de 0");
+  const phonePct = h("em", null, "0%");
+  const phoneBarFill = h("i");
+  const phoneCallHost = h("div", { class: "phone-call-slot" });
+  const phoneAnswered = h("b", null, "0");
+  const phoneListened = h("b", null, "0");
+  const phoneQueued = h("b", null, "0");
+  const phoneEta = h("div", { class: "phone-eta" }, "—");
+  const phoneFeed = h("div", { class: "phone-feed" });
+  const phoneFoot = h("div", { class: "phone-foot" }, "—");
+
+  const mirrorPanel = h("section", { class: "card dash-card mirror-panel" },
+    h("div", { class: "dash-card-head" },
+      h("div", null,
+        h("h3", null, "Espelho do celular"),
+        h("div", { class: "sub" }, "a extensao discando, ao vivo")),
+      h("span", { class: "pill ok" }, h("i", { class: "dot" }), "tempo real")),
+    h("div", { class: "dash-card-body tight" },
+      h("div", { class: "phone" },
+        h("div", { class: "phone-notch" }),
+        h("div", { class: "phone-screen" },
+          h("div", { class: "phone-top" }, phoneSignal, phoneVer),
+          h("div", { class: "phone-camp" }, phoneCampName, phoneCampState),
+          h("div", { class: "phone-count" }, phoneDone, phoneTotal, phonePct),
+          h("div", { class: "phone-bar" }, phoneBarFill),
+          phoneCallHost,
+          h("div", { class: "phone-stats" },
+            h("div", null, phoneAnswered, h("span", null, "atenderam")),
+            h("div", null, phoneListened, h("span", null, "ouviram")),
+            h("div", null, phoneQueued, h("span", null, "na fila"))),
+          phoneEta,
+          phoneFeed,
+          phoneFoot),
+        h("div", { class: "phone-home" }))),
+  );
+
   // ------------------------------------------------------------ ao vivo
   const liveQueue = h("span", { class: "live-queue" }, "—");
   const livePanel = h("section", { class: "card dash-card live-panel" },
@@ -478,6 +520,7 @@ export async function render(view, ctx) {
           campaignPanel,
           recentPanel),
         h("aside", { class: "dash-side" },
+          mirrorPanel,
           profilePanel,
           activityPanel,
           livePanel),
@@ -1038,9 +1081,112 @@ export async function render(view, ctx) {
     return out;
   }
 
+  function etaText(seconds) {
+    const s = Math.max(0, Math.round(seconds || 0));
+    const hh = Math.floor(s / 3600);
+    const mm = Math.round((s % 3600) / 60);
+    if (hh >= 1) return `~${hh}h ${String(mm).padStart(2, "0")}min`;
+    return `~${mm || 1}min`;
+  }
+
+  const MIRROR_TONE = {
+    listened: "ok", partial: "warn", answered: "info", talked: "info",
+    no_answer: "warn", busy: "warn", not_on_whatsapp: "bad",
+    hangup_panel: "idle", error: "bad",
+  };
+
+  function paintMirror(mirror) {
+    if (!mirror) return;
+    const number = mirror.number || {};
+    const campaign = mirror.campaign;
+    const counts = mirror.counts || {};
+    const online = number.status === "open";
+
+    phoneSignal.className = "phone-signal" + (online ? "" : " off");
+    phoneSignal.replaceChildren(
+      h("i", { class: "dot" + (online ? "" : " warn") }),
+      online ? "WhatsApp conectado" : "WhatsApp " + (number.status || "offline"));
+    phoneVer.textContent = number.version ? "v" + number.version : "—";
+
+    if (!campaign) {
+      phoneCampName.textContent = "nenhuma campanha";
+      phoneCampState.textContent = "—";
+      phoneCampState.className = "phone-camp-state";
+    } else {
+      phoneCampName.textContent = campaign.name || "campanha";
+      const st = CAMPAIGN_STATUS[campaign.status] || { label: campaign.status || "—", kind: "idle" };
+      phoneCampState.textContent = st.label;
+      phoneCampState.className = `phone-camp-state ${st.kind}`;
+    }
+
+    const total = n(counts.total);
+    const done = n(counts.done);
+    const queued = n(counts.queued);
+    phoneDone.textContent = fmt.num(done);
+    phoneTotal.textContent = `de ${fmt.num(total)}`;
+    phonePct.textContent = `${n(mirror.progress)}%`;
+    phoneBarFill.style.width = `${Math.min(100, n(mirror.progress))}%`;
+    phoneAnswered.textContent = fmt.num(counts.answered);
+    phoneListened.textContent = fmt.num(counts.listened);
+    phoneQueued.textContent = fmt.num(queued);
+
+    const cur = mirror.current;
+    if (cur) {
+      const contact = cur.contact || {};
+      const label = cleanName(contact.name) || fmt.phone(contact.phone) || "contato";
+      const timer = h("span", { class: "phone-timer" }, "00:00");
+      const startedAt = cur.started_at ? new Date(cur.started_at).getTime() : null;
+      const t0 = Date.now();
+      const base = startedAt && !isNaN(startedAt) ? Math.max(0, t0 - startedAt) : 0;
+      timers.set("mirror", { el: timer, base, t0 });
+      phoneCallHost.replaceChildren(
+        h("div", { class: "phone-call" },
+          personAvatar(contact, "phone-avatar"),
+          h("div", { class: "phone-call-id" },
+            h("b", { class: "truncate" }, label),
+            h("span", null, cur.answered ? "tocando o audio" : "chamando")),
+          timer));
+    } else if (campaign && campaign.status === "running") {
+      timers.delete("mirror");
+      phoneCallHost.replaceChildren(h("div", { class: "phone-idle" }, "aguardando o proximo contato"));
+    } else {
+      timers.delete("mirror");
+      const next = mirror.next;
+      phoneCallHost.replaceChildren(h("div", { class: "phone-idle" },
+        next ? `proximo: ${cleanName(next.name) || fmt.phone(next.phone)}` : "sem fila"));
+    }
+
+    if (campaign && campaign.status === "running" && mirror.eta_seconds) {
+      phoneEta.replaceChildren(
+        h("span", null, `restam ${fmt.num(queued)}`),
+        h("b", null, `termina em ${etaText(mirror.eta_seconds)}`));
+    } else if (campaign && campaign.status === "paused") {
+      phoneEta.replaceChildren(
+        h("span", null, "pausada"),
+        h("b", null, `${fmt.num(queued)} na fila`));
+    } else {
+      phoneEta.replaceChildren(
+        h("span", null, `${fmt.num(queued)} na fila`),
+        h("b", null, campaign ? "parada" : "—"));
+    }
+
+    const recent = Array.isArray(mirror.recent) ? mirror.recent : [];
+    phoneFeed.replaceChildren(...(recent.length
+      ? recent.slice(0, 3).map((r) => h("div", { class: "phone-feed-row" },
+          h("i", { class: `dot ${MIRROR_TONE[r.result] || "idle"}` }),
+          h("span", { class: "truncate" }, r.label || r.result || "—"),
+          h("em", { class: "truncate" }, cleanName(r.name) || fmt.phone(r.phone) || "")))
+      : [h("div", { class: "phone-feed-row" },
+          h("i", { class: "dot" }),
+          h("span", null, "sem ligacoes ainda"))]));
+
+    phoneFoot.textContent = `${number.phone ? fmt.phone(number.phone) : "numero"} · sinal ${fmt.ago(number.last_seen)}`;
+  }
+
   async function refresh() {
     const summary = await get("/app/dashboard/summary", { range: period });
     const live = await get("/app/dashboard/live").catch(() => ({ calls: [] }));
+    const autores = await get("/app/dashboard/mirror").catch(() => null);
     const autoreply = await get("/app/autoreply").catch(() => null);
     if (!alive) return;
     cache = { recent: summary.recent || [], summary };
@@ -1056,6 +1202,7 @@ export async function render(view, ctx) {
     paintActivity(summary);
     paintScore(summary);
     paintReplyCard(autoreply);
+    paintMirror(autores);
     paintCampaigns(summary.campaigns);
     paintRecent(cache.recent);
     paintLive({

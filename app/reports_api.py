@@ -445,6 +445,174 @@ def dashboard_live(ctx):
 
 
 # ---------------------------------------------------------------------------
+# GET /api/app/dashboard/mirror
+# Espelho do celular: o que a extensao esta fazendo agora, quanto falta e
+# em quanto tempo termina. Uma consulta so para o painel nao pesar.
+# ---------------------------------------------------------------------------
+@core.get(r"/api/app/dashboard/mirror")
+def dashboard_mirror(ctx):
+    uid = ctx.user_id
+    token = (ctx.token or "").strip()
+
+    def photo_url(raw) -> str:
+        raw = str(raw or "").strip()
+        if not raw or not token:
+            return ""
+        return raw + ("&" if "?" in raw else "?") + "token=" + token
+
+    number = core.q1(
+        "SELECT id, label, phone, status, last_seen, inbound_hook, wa_name, diag"
+        " FROM numbers WHERE user_id=?"
+        " ORDER BY CASE WHEN status='open' THEN 0 ELSE 1 END, id DESC LIMIT 1",
+        (uid,),
+    ) or {}
+
+    campaign = core.q1(
+        "SELECT id, name, status, audio_id, interval_sec, ring_ms"
+        " FROM campaigns WHERE user_id=?"
+        " ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'paused' THEN 1"
+        " WHEN 'draft' THEN 2 ELSE 3 END, id DESC LIMIT 1",
+        (uid,),
+    )
+
+    version = ""
+    try:
+        diag_raw = str(number.get("diag") or "").strip()
+        if diag_raw.startswith("{"):
+            version = str((json.loads(diag_raw.split("|")[0].strip()) or {}).get("v") or "")
+    except Exception:
+        version = ""
+
+    result = {
+        "number": {
+            "label": number.get("label") or "",
+            "phone": core.normalize_phone(str(number.get("phone") or "")),
+            "status": number.get("status") or "offline",
+            "last_seen": number.get("last_seen"),
+            "hook": _int(number.get("inbound_hook")),
+            "version": version,
+        },
+        "campaign": None,
+        "counts": {"total": 0, "done": 0, "queued": 0, "answered": 0, "listened": 0, "missed": 0},
+        "progress": 0,
+        "interval_seconds": 0,
+        "avg_seconds": 0,
+        "eta_seconds": None,
+        "current": None,
+        "next": None,
+        "recent": [],
+        "generated_at": core.now_iso(),
+    }
+    if not campaign:
+        return 200, result
+
+    cid = campaign["id"]
+    counts = core.q1(
+        "SELECT COUNT(*) AS total,"
+        " COALESCE(SUM(CASE WHEN status='done' THEN 1 ELSE 0 END),0) AS done,"
+        " COALESCE(SUM(CASE WHEN status='queued' THEN 1 ELSE 0 END),0) AS queued,"
+        " COALESCE(SUM(CASE WHEN status='done' AND result IN"
+        "   ('listened','partial','answered','talked') THEN 1 ELSE 0 END),0) AS answered,"
+        " COALESCE(SUM(CASE WHEN status='done' AND result='listened' THEN 1 ELSE 0 END),0) AS listened,"
+        " COALESCE(SUM(CASE WHEN status IN ('skipped','failed') THEN 1 ELSE 0 END),0) AS missed"
+        " FROM jobs WHERE user_id=? AND campaign_id=?",
+        (uid, cid),
+    ) or {}
+    total = _int(counts.get("total"))
+    done = _int(counts.get("done"))
+    queued = _int(counts.get("queued"))
+    answered = _int(counts.get("answered"))
+    listened = _int(counts.get("listened"))
+    missed = _int(counts.get("missed"))
+
+    avg_row = core.q1(
+        "SELECT AVG(COALESCE(ring_ms,0) + COALESCE(listened_ms,0)) AS ms"
+        " FROM jobs WHERE user_id=? AND campaign_id=? AND status='done'",
+        (uid, cid),
+    ) or {}
+    avg_seconds = int(round(_int(avg_row.get("ms")) / 1000.0))
+    if avg_seconds <= 0:
+        avg_seconds = int(round(_int(campaign.get("ring_ms")) / 1000.0)) or 25
+    interval_seconds = _int(campaign.get("interval_sec"))
+    eta = None
+    if campaign.get("status") == "running" and queued:
+        eta = queued * (interval_seconds + avg_seconds)
+
+    current_row = core.q1(
+        "SELECT j.id AS job_id, j.started_at, j.listened_ms, j.audio_ms,"
+        " ct.id AS contact_id, ct.name AS contact_name, ct.phone AS contact_phone,"
+        " ct.photo_url AS contact_photo"
+        " FROM jobs j LEFT JOIN contacts ct ON ct.id=j.contact_id"
+        " WHERE j.user_id=? AND j.campaign_id=? AND j.status='running'"
+        " ORDER BY j.id DESC LIMIT 1",
+        (uid, cid),
+    )
+    current = None
+    if current_row:
+        heard = _int(current_row.get("listened_ms")) or _int(current_row.get("audio_ms"))
+        current = {
+            "job_id": current_row["job_id"],
+            "contact": {
+                "id": current_row.get("contact_id"),
+                "name": current_row.get("contact_name") or "",
+                "phone": current_row.get("contact_phone") or "",
+                "photo": photo_url(current_row.get("contact_photo")),
+            },
+            "answered": heard > 0,
+            "started_at": current_row.get("started_at"),
+        }
+
+    next_row = core.q1(
+        "SELECT ct.name AS contact_name, ct.phone AS contact_phone"
+        " FROM jobs j LEFT JOIN contacts ct ON ct.id=j.contact_id"
+        " WHERE j.user_id=? AND j.campaign_id=? AND j.status='queued'"
+        " ORDER BY j.id ASC LIMIT 1",
+        (uid, cid),
+    )
+
+    recent_rows = core.q(
+        "SELECT j.result, j.ended_at, ct.name AS contact_name, ct.phone AS contact_phone"
+        " FROM jobs j LEFT JOIN contacts ct ON ct.id=j.contact_id"
+        " WHERE j.user_id=? AND j.campaign_id=? AND j.status='done' AND j.ended_at IS NOT NULL"
+        " ORDER BY j.ended_at DESC, j.id DESC LIMIT 4",
+        (uid, cid),
+    )
+
+    result.update({
+        "campaign": {
+            "id": cid,
+            "name": campaign.get("name") or "",
+            "status": campaign.get("status") or "draft",
+        },
+        "counts": {
+            "total": total,
+            "done": done,
+            "queued": queued,
+            "answered": answered,
+            "listened": listened,
+            "missed": missed,
+        },
+        "progress": int(round(done / total * 100)) if total else 0,
+        "interval_seconds": interval_seconds,
+        "avg_seconds": avg_seconds,
+        "eta_seconds": eta,
+        "current": current,
+        "next": {
+            "name": (next_row or {}).get("contact_name") or "",
+            "phone": core.normalize_phone(str((next_row or {}).get("contact_phone") or "")),
+        } if next_row else None,
+        "recent": [{
+            "result": r.get("result") or "",
+            "label": core.result_label(r.get("result") or ""),
+            "name": r.get("contact_name") or "",
+            "phone": core.normalize_phone(str(r.get("contact_phone") or "")),
+            "ended_at": r.get("ended_at"),
+        } for r in recent_rows],
+    })
+    return 200, result
+
+
+# ---------------------------------------------------------------------------
 # GET /api/app/reports
 # ---------------------------------------------------------------------------
 @core.get(r"/api/app/reports")
