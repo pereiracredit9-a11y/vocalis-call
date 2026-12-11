@@ -1605,30 +1605,51 @@
       const total = Number(stats.total) || 0;
       const done = Number(stats.done) || 0;
       const answered = Number(stats.answered) || 0;
+      const left = Math.max(0, total - done);
       const pct = total ? Math.round((done / total) * 100) : 0;
       const status = campaign.status || "draft";
-      const kind = campaign.kind === "live" ? "Ao vivo" : "Áudio";
+      const live = campaign.kind === "live";
+      const kind = live ? "Ao vivo" : "Áudio";
       const pillKind = status === "running" ? "ok" : status === "paused" ? "warn" : status === "done" ? "muted" : "info";
       const action = status === "running" ? "pause" : status === "paused" ? "resume" : status === "draft" ? "start" : "";
       const actionLabel = action === "pause" ? "Pausar" : action === "resume" ? "Retomar" : action === "start" ? "Iniciar" : "";
-      return h("article", { class: "camp " + (status || "draft") },
-        h("div", { class: "card-top" },
+      const stateText = status === "running" ? "discando agora"
+        : status === "paused" ? "pausada"
+        : status === "done" ? "fila encerrada"
+        : total ? "pronta para iniciar" : "sem contatos na fila";
+      return h("article", {
+        class: "camp " + status,
+        title: [campaign.name, campaign.list_name, campaign.audio_name].filter(Boolean).join(" · ")
+      },
+        h("div", { class: "camp-head" },
           h("div", { class: "camp-id" },
-            h("span", { class: "kicker" }, icon(status === "running" ? "mega" : "speaker", 11), kind),
-            h("strong", { class: "camp-name", text: campaign.name || "Campanha" }),
-            h("span", { class: "micro", text: (campaign.list_name || "") + (campaign.audio_name ? " · " + campaign.audio_name : "") })),
+            h("strong", { class: "camp-name", title: campaign.name || "Campanha" }, campaign.name || "Campanha"),
+            h("div", { class: "camp-chips" },
+              h("span", { class: "camp-chip" }, icon(live ? "dial" : "speaker", 10), kind),
+              campaign.audio_name ? h("span", { class: "camp-chip plain truncate", title: campaign.audio_name }, campaign.audio_name) : null)),
           pill(status === "running" ? "Em andamento" : status === "paused" ? "Pausada" : status === "draft" ? "Rascunho" : "Concluída", pillKind)),
-        h("div", { class: "camp-bar" }, h("i", { style: "width:" + pct + "%" })),
-        h("div", { class: "camp-stats" },
-          h("span", null, h("b", { text: String(done) }), " de " + total),
-          h("span", null, h("b", { text: String(answered) }), " atenderam"),
+        h("div", { class: "camp-progress" },
+          h("div", { class: "camp-bar" }, h("i", { style: "width:" + pct + "%" })),
           h("span", { class: "camp-pct", text: pct + "%" })),
+        h("div", { class: "camp-stats" },
+          h("div", { class: "cell" }, h("b", { text: String(done) }), h("span", { text: "feitas" })),
+          h("div", { class: "cell" }, h("b", { text: String(answered) }), h("span", { text: "atenderam" })),
+          h("div", { class: "cell" }, h("b", { text: String(left) }), h("span", { text: "na fila" }))),
         campaign.remarketing_campaign_id
           ? h("div", { class: "camp-tag" }, icon("refresh", 11), "Não atendidos vão para " + (campaign.remarketing_name || "remarketing"))
           : null,
         h("div", { class: "camp-foot" },
-          h("span", { class: "micro", text: campaign.status === "done" ? "Fila encerrada" : total ? total - done + " na fila" : "Sem contatos na fila" }),
-          action ? h("button", { class: "btn sm ghost", type: "button", text: actionLabel, onClick: () => campaignAction(campaign.id, action) }) : null));
+          h("span", { class: "camp-foot-note" },
+            icon(status === "done" ? "check" : "clock", 11),
+            stateText),
+          action
+            ? h("button", {
+                class: "btn sm " + (action === "pause" ? "ghost" : "primary"),
+                type: "button",
+                text: actionLabel,
+                onClick: () => campaignAction(campaign.id, action)
+              })
+            : null));
     }));
   }
 
