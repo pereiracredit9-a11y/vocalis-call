@@ -1735,8 +1735,11 @@ textarea.input { min-height: 110px; }
 }
 .phone-stats b { font-size: 14px; font-weight: 700; color: var(--text); }
 .phone-stats span { font-size: 9.5px; color: var(--text-3); }
-.phone-eta { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 10.5px; color: var(--text-3); }
-.phone-eta b { color: var(--accent-light); font-weight: 650; }
+.phone-eta { display: grid; gap: 3px; font-size: 10.5px; color: var(--text-3); }
+.phone-eta-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.phone-eta-row b { color: var(--accent-light); font-weight: 650; font-variant-numeric: tabular-nums; }
+.phone-eta-row.idle b { color: var(--text-2); }
+.phone-pace { display: block; font-size: 9.5px; color: var(--text-3); letter-spacing: .01em; }
 .phone-feed { display: grid; gap: 5px; }
 .phone-feed-row { display: flex; align-items: center; gap: 6px; font-size: 10.5px; color: var(--text-2); }
 .phone-feed-row .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--text-3); flex: none; }

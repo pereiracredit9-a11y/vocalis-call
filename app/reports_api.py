@@ -497,7 +497,10 @@ def dashboard_mirror(ctx):
         "progress": 0,
         "interval_seconds": 0,
         "avg_seconds": 0,
+        "cycle_seconds": 0,
         "eta_seconds": None,
+        "eta_100_seconds": None,
+        "to_hundred": None,
         "current": None,
         "next": None,
         "recent": [],
@@ -534,9 +537,11 @@ def dashboard_mirror(ctx):
     if avg_seconds <= 0:
         avg_seconds = int(round(_int(campaign.get("ring_ms")) / 1000.0)) or 25
     interval_seconds = _int(campaign.get("interval_sec"))
-    eta = None
-    if campaign.get("status") == "running" and queued:
-        eta = queued * (interval_seconds + avg_seconds)
+    cycle_seconds = interval_seconds + avg_seconds
+    eta = queued * cycle_seconds if queued else None
+    # quanto falta para o 100o contato: 100 menos os ja concluidos
+    to_hundred = max(0, 100 - done)
+    eta_100 = to_hundred * cycle_seconds if to_hundred else 0
 
     current_row = core.q1(
         "SELECT j.id AS job_id, j.started_at, j.listened_ms, j.audio_ms,"
@@ -595,7 +600,10 @@ def dashboard_mirror(ctx):
         "progress": int(round(done / total * 100)) if total else 0,
         "interval_seconds": interval_seconds,
         "avg_seconds": avg_seconds,
+        "cycle_seconds": cycle_seconds,
         "eta_seconds": eta,
+        "eta_100_seconds": eta_100,
+        "to_hundred": to_hundred,
         "current": current,
         "next": {
             "name": (next_row or {}).get("contact_name") or "",

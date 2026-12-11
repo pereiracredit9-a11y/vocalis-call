@@ -1156,19 +1156,23 @@ export async function render(view, ctx) {
         next ? `proximo: ${cleanName(next.name) || fmt.phone(next.phone)}` : "sem fila"));
     }
 
-    if (campaign && campaign.status === "running" && mirror.eta_seconds) {
-      phoneEta.replaceChildren(
-        h("span", null, `restam ${fmt.num(queued)}`),
-        h("b", null, `termina em ${etaText(mirror.eta_seconds)}`));
-    } else if (campaign && campaign.status === "paused") {
-      phoneEta.replaceChildren(
-        h("span", null, "pausada"),
-        h("b", null, `${fmt.num(queued)} na fila`));
-    } else {
-      phoneEta.replaceChildren(
-        h("span", null, `${fmt.num(queued)} na fila`),
-        h("b", null, campaign ? "parada" : "—"));
-    }
+    const cycle = n(mirror.cycle_seconds) || (n(mirror.interval_seconds) + n(mirror.avg_seconds));
+    const running = !!(campaign && campaign.status === "running");
+    const hundredLeft = mirror.to_hundred != null
+      ? Math.max(0, n(mirror.to_hundred))
+      : Math.max(0, 100 - done);
+    const pace = cycle > 0 ? Math.round(3600 / cycle) : 0;
+    const etaRow = (label, value) => h("div", { class: "phone-eta-row" + (running ? "" : " idle") },
+      h("span", null, label),
+      h("b", null, value));
+    phoneEta.replaceChildren(...[
+      etaRow("100 primeiros", hundredLeft <= 0 ? "concluído" : etaText(hundredLeft * cycle)),
+      etaRow("campanha toda", queued > 0 ? etaText(queued * cycle) : "concluída"),
+      pace
+        ? h("small", { class: "phone-pace" },
+            `${fmt.num(queued)} na fila${running ? "" : " · parada"} · ~${fmt.num(pace)} ligações/h`)
+        : null,
+    ].filter(Boolean));
 
     const recent = Array.isArray(mirror.recent) ? mirror.recent : [];
     phoneFeed.replaceChildren(...(recent.length
