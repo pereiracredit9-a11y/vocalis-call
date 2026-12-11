@@ -238,8 +238,8 @@
     if (msg.type === "probe") {
       const dom = domPhase();
       request("status", [], 8000)
-        .then((page) => sendResponse({ dom: dom, page: page }))
-        .catch(() => sendResponse({ dom: dom, page: null }));
+        .then((page) => sendResponse({ dom: dom, page: page, quick: quickDiag() }))
+        .catch(() => sendResponse({ dom: dom, page: null, quick: quickDiag() }));
       return true;
     }
 
@@ -271,7 +271,9 @@
    * ---------------------------------------------------------------- */
 
   const QUICK_ID = "vocalis-quick-audio";
-  let quickLabelText = "";
+  // rotulo inicial: o botao nasce na hora seguinte a conversa abrir; o
+  // servidor corrige para "audio", "audio + PDF" ou "PDF" depois
+  let quickLabelText = "Enviar mensagem";
   let quickBusy = false;
   let quickWhy = "";
   let quickLoggedAt = 0;
@@ -294,18 +296,21 @@
     }
     // sem footer: ancora no proprio campo de digitacao, mas so dentro da conversa
     const main = document.querySelector("#main");
-    if (!main) return null;
-    const input = main.querySelector(
+    const input = (main || document).querySelector(
       'div[contenteditable="true"][data-tab="10"], div[contenteditable="true"][data-tab="6"], ' +
       'div[contenteditable="true"][role="textbox"], div[contenteditable="true"]'
     );
     if (input) {
       const r = input.getBoundingClientRect();
-      if (r.width > 40 && r.height > 8) return { left: r.left, top: r.top };
+      // o campo de busca da lista fica a esquerda: so aceita a metade direita
+      const direita = r.left > window.innerWidth * 0.3;
+      if (r.width > 40 && r.height > 8 && (!main || direita)) return { left: r.left, top: r.top };
     }
     // ultimo recurso: rodape da conversa
-    const r = main.getBoundingClientRect();
-    if (r.height > 160) return { left: r.left, top: Math.round(r.bottom - 74) };
+    if (main) {
+      const r = main.getBoundingClientRect();
+      if (r.height > 160) return { left: r.left, top: Math.round(r.bottom - 74) };
+    }
     return null;
   }
 
@@ -430,6 +435,26 @@
       return;
     }
     quickMount();
+  }
+
+  function quickDiag() {
+    const btn = document.getElementById(QUICK_ID);
+    let version = "?";
+    try {
+      version = chrome.runtime.getManifest().version;
+    } catch (err) {
+      version = "sem_manifesto";
+    }
+    return {
+      v: version,
+      mounted: !!btn,
+      hidden: btn ? btn.hidden === true : null,
+      label: quickLabelText,
+      why: quickWhy,
+      main: !!document.querySelector("#main"),
+      footer: !!document.querySelector("footer"),
+      tela: location.pathname + location.hash
+    };
   }
 
   quickRefresh();

@@ -386,15 +386,16 @@ def worker_heartbeat(ctx):
             if status in ("open", "offline"):
                 action = None
             inbound_hook = 1 if int(item.get("inbound_hook") or 0) else 0
+            diag = str(item.get("diag") or "").strip()[:400]
             core.ex(
                 """
                 UPDATE numbers
                    SET status=?, qr=?, phone=?, last_seen=?, connect_action=?, connected_at=?,
-                       wa_name=?, wa_device=?, wa_wid=?, inbound_hook=?
+                       wa_name=?, wa_device=?, wa_wid=?, inbound_hook=?, diag=?
                  WHERE id=? AND user_id=?
                 """,
                 (status, qr, phone, now, action, connected_at,
-                 wa_name, wa_device, wa_wid, inbound_hook, nid, user["id"]),
+                 wa_name, wa_device, wa_wid, inbound_hook, diag, nid, user["id"]),
             )
 
     pending = core.q(

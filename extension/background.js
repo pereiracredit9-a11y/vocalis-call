@@ -513,6 +513,7 @@ async function probeWa() {
     micSetting: (page && page.mic) || "unknown",
     audioActive: !!(page && page.audioActive),
     inboundHook: !!(page && page.inboundHook),
+    diag: probe && probe.quick ? JSON.stringify(probe.quick).slice(0, 380) : "",
     detail: (page && page.detail) || (phase === "qr" ? "Leia o QR na aba do WhatsApp Web." : null)
   });
 
@@ -542,6 +543,7 @@ function numberState(wa) {
     name: wa.name || null,
     device: wa.device || null,
     wid: wa.wid || null,
+    diag: wa.diag || "",
     error: error
   };
 }
@@ -579,7 +581,8 @@ async function heartbeat(wa) {
         device: st.device,
         wid: st.wid,
         error: st.error,
-        inbound_hook: st.inboundHook ? 1 : 0
+        inbound_hook: st.inboundHook ? 1 : 0,
+        diag: st.diag || ""
       }
     ]
   };

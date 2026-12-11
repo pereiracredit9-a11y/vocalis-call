@@ -625,6 +625,8 @@ MIGRATIONS = [
     ("campaigns", "single_call", "INTEGER NOT NULL DEFAULT 0"),
     # gancho de mensagens armado na aba do WhatsApp (diagnostico no painel)
     ("numbers", "inbound_hook", "INTEGER NOT NULL DEFAULT 0"),
+    # estado do content script da aba (versao, botao de mensagem rapida, motivo)
+    ("numbers", "diag", "TEXT NOT NULL DEFAULT ''"),
     # fila de mensagens pos-ligacao (post_rules) entregue pela extensao
     ("outbox", "claimed_at", "TEXT"),
     ("outbox", "attempts", "INTEGER NOT NULL DEFAULT 0"),
