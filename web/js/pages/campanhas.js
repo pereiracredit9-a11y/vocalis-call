@@ -331,7 +331,9 @@ export async function render(view, ctx) {
       h("div", { class: "row wrap", style: { gap: "14px", fontSize: "11.5px", color: "var(--text-3)" } },
         h("span", null, `Janela ${campaign.window_start} - ${campaign.window_end}`),
         h("span", null, daysLabel(campaign.days)),
-        h("span", null, `Intervalo ${campaign.interval_min} a ${campaign.interval_max} min`),
+        h("span", null, campaign.interval_sec
+          ? `Intervalo ${campaign.interval_sec} s entre ligacoes`
+          : `Intervalo ${campaign.interval_min} a ${campaign.interval_max} min`),
         h("span", null, campaign.daily_cap ? `Limite ${campaign.daily_cap}/dia` : "Sem limite diario"),
         h("span", null, `Toque ${fmt.dur(campaign.ring_ms)}`),
         h("span", { class: campaign.record_audio ? "rec-on" : "" },
@@ -411,6 +413,7 @@ export async function render(view, ctx) {
 
     const intervalMin = h("input", { class: "input", type: "number", min: "5", max: "1440", value: "20" });
     const intervalMax = h("input", { class: "input", type: "number", min: "5", max: "1440", value: "60" });
+    const intervalSec = h("input", { class: "input", type: "number", min: "0", max: "3600", value: "0" });
     const windowStart = h("input", { class: "input", type: "time", value: "09:00" });
     const windowEnd = h("input", { class: "input", type: "time", value: "18:00" });
     const dailyCap = h("input", { class: "input", type: "number", min: "0", value: "0" });
@@ -465,8 +468,9 @@ export async function render(view, ctx) {
       if (editing.number_id) numberSelect.value = String(editing.number_id);
       ring.value = String(Math.round((Number(editing.ring_ms) || 25000) / 1000));
       ringOut.textContent = `${ring.value}s`;
-      intervalMin.value = String(editing.interval_min || 20);
-      intervalMax.value = String(editing.interval_max || 60);
+      intervalMin.value = String(editing.interval_min || 0);
+      intervalMax.value = String(editing.interval_max || 0);
+      intervalSec.value = String(editing.interval_sec || 0);
       windowStart.value = editing.window_start || "09:00";
       windowEnd.value = editing.window_end || "18:00";
       dailyCap.value = String(editing.daily_cap || 0);
@@ -498,6 +502,8 @@ export async function render(view, ctx) {
       h("div", { class: "grid c2" },
         field("Intervalo minimo (min)", intervalMin),
         field("Intervalo maximo (min)", intervalMax)),
+      field("Ou intervalo fixo (segundos)", intervalSec,
+        "0 = usa os minutos acima. Ex.: 30 = uma ligacao a cada 30 segundos."),
       h("div", { class: "grid c2" },
         field("Janela inicio", windowStart),
         field("Janela fim", windowEnd)),
@@ -548,10 +554,12 @@ export async function render(view, ctx) {
       if (kind === "audio" && !audioSelect.value) return "Escolha o audio que vai tocar.";
       if (!windowStart.value || !windowEnd.value) return "Preencha a janela de discagem.";
       if (!dayInputs.some((day) => day.input.checked)) return "Escolha ao menos um dia da semana.";
+      const isec = Number(intervalSec.value) || 0;
       const imin = Number(intervalMin.value);
       const imax = Number(intervalMax.value);
-      if (!imin || imin < 5) return "O intervalo minimo e de 5 minutos.";
-      if (!imax || imax < imin) return "O intervalo maximo deve ser maior ou igual ao minimo.";
+      if (isec < 0 || isec > 3600) return "O intervalo em segundos deve ficar entre 0 e 3600.";
+      if (!isec && (!imin || imin < 5)) return "O intervalo minimo e de 5 minutos.";
+      if (!isec && (!imax || imax < imin)) return "O intervalo maximo deve ser maior ou igual ao minimo.";
       return "";
     }
 
@@ -571,6 +579,7 @@ export async function render(view, ctx) {
         ring_ms: Number(ring.value) * 1000,
         interval_min: Number(intervalMin.value),
         interval_max: Number(intervalMax.value),
+        interval_sec: Number(intervalSec.value) || 0,
         window_start: windowStart.value,
         window_end: windowEnd.value,
         days: dayInputs.filter((day) => day.input.checked).map((day) => day.value),

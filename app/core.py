@@ -256,6 +256,13 @@ def today() -> str:
     ).date().isoformat()
 
 
+def local_now() -> _dt.datetime:
+    """Agora no fuso do painel, sem tzinfo (o host pode estar em UTC)."""
+    return (
+        _dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(hours=tz_offset_hours())
+    ).replace(tzinfo=None)
+
+
 def db():
     """Conexao por thread (o servidor e multi-thread).
 
@@ -466,6 +473,7 @@ CREATE TABLE IF NOT EXISTS campaigns(
   ring_ms INTEGER NOT NULL DEFAULT 25000,
   interval_min INTEGER NOT NULL DEFAULT 20,
   interval_max INTEGER NOT NULL DEFAULT 60,
+  interval_sec INTEGER NOT NULL DEFAULT 0,
   window_start TEXT NOT NULL DEFAULT '09:00',
   window_end TEXT NOT NULL DEFAULT '18:00',
   days TEXT NOT NULL DEFAULT '[1,2,3,4,5]',
@@ -611,6 +619,8 @@ MIGRATIONS = [
     # estado de cada resposta automatica (pending/sent/failed)
     ("auto_reply_log", "status", "TEXT NOT NULL DEFAULT 'sent'"),
     ("auto_reply_log", "error", "TEXT NOT NULL DEFAULT ''"),
+    # intervalo fixo em segundos entre ligacoes (0 = usa interval_min/interval_max)
+    ("campaigns", "interval_sec", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 

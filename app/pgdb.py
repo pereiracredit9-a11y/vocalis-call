@@ -20,6 +20,8 @@ Sem dependencias alem do pg8000 (Python puro, instala no Vercel e no Windows).
 """
 from __future__ import annotations
 
+import datetime as _dt
+import json
 import re
 import threading
 from urllib.parse import unquote, urlparse
@@ -54,6 +56,42 @@ def parse_url(url: str) -> dict:
         "port": parsed.port or 5432,
         "database": (parsed.path or "/postgres").lstrip("/") or "postgres",
     }
+
+
+def _literal(value) -> str:
+    """Valor Python -> literal SQL seguro (aspas dobradas, sem interpolar entrada)."""
+    if value is None:
+        return "NULL"
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return "'\\x" + bytes(value).hex() + "'::bytea"
+    if isinstance(value, (_dt.datetime, _dt.date, _dt.time)):
+        return "'" + value.isoformat() + "'"
+    if isinstance(value, (dict, list, tuple)):
+        return _literal(json.dumps(value, ensure_ascii=False, default=str))
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def _inline(sql: str, params) -> str:
+    """Troca os %s pelos literais, na ordem.
+
+    O pooler de transacao do Supabase (porta 6543) nao mantem prepared
+    statements entre round-trips: o caminho estendido do pg8000 (Parse/Bind
+    separados) cai com "unnamed prepared statement does not exist". Mandando
+    o SQL final num unico Query (protocolo simples) o problema desaparece.
+    """
+    parts = sql.split("%s")
+    if len(parts) - 1 < len(params):
+        # consulta com menos marcadores que valores: nada a fazer alem do obvio
+        params = list(params)[: len(parts) - 1]
+    out = [parts[0]]
+    for index, value in enumerate(params):
+        out.append(_literal(value))
+        out.append(parts[index + 1] if index + 1 < len(parts) else "")
+    return "".join(out)
 
 
 # ---------------------------------------------------------------------------
@@ -271,6 +309,8 @@ class Database:
         self._has_id: dict[str, bool] = {}
         self._pks: dict[str, list[str]] = {}
         self._in_tx = False
+        # porta 6543 = pooler de transacao (Supabase). Exige protocolo simples.
+        self._tx_pool = int(self._args.get("port") or 0) == 6543
         self._connect()
 
     # -- conexao ---------------------------------------------------------
@@ -338,7 +378,10 @@ class Database:
     def _scalar(self, sql: str, params: tuple = ()) -> list[str]:
         cur = self._conn.cursor()
         try:
-            cur.execute(sql, params)
+            if self._tx_pool and params:
+                cur.execute(_inline(sql, params))
+            else:
+                cur.execute(sql, params)
             return [str(row[0]) for row in cur.fetchall()]
         finally:
             try:
@@ -430,6 +473,9 @@ class Database:
                 return self._run(text, args)
 
     def _run(self, text: str, args: tuple) -> _Cursor:
+        if self._tx_pool and args:
+            text = _inline(text, args)
+            args = ()
         cur = self._conn.cursor()
         head = text.lstrip()[:12].upper()
         try:

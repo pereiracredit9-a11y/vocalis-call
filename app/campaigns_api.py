@@ -32,6 +32,7 @@ EDITABLE = (
     "ring_ms",
     "interval_min",
     "interval_max",
+    "interval_sec",
     "window_start",
     "window_end",
     "days",
@@ -54,6 +55,7 @@ DEFAULTS = {
     "ring_ms": 25000,
     "interval_min": 20,
     "interval_max": 60,
+    "interval_sec": 0,
     "window_start": "09:00",
     "window_end": "18:00",
     "days": [1, 2, 3, 4, 5],
@@ -121,6 +123,7 @@ def _row_values(row: dict) -> dict:
         "ring_ms": row["ring_ms"],
         "interval_min": row["interval_min"],
         "interval_max": row["interval_max"],
+        "interval_sec": int(row.get("interval_sec") or 0),
         "window_start": row["window_start"],
         "window_end": row["window_end"],
         "days": _loads(row["days"], []),
@@ -181,6 +184,14 @@ def _prepare(body: dict, user_id: int, existing: dict | None = None) -> dict:
     if interval_max > 1440:
         _bad("O intervalo maximo e de 1440 minutos", "invalid_interval_max")
 
+    # intervalo fixo em segundos (campanha de ritmo curto, ex.: 30 s); 0 desliga
+    interval_sec = max(0, _as_int(base.get("interval_sec"), 0))
+    if interval_sec > 3600:
+        _bad("O intervalo em segundos deve ser de no maximo 3600", "invalid_interval_sec")
+    if interval_sec:
+        interval_min = 0
+        interval_max = 0
+
     window_start = str(base.get("window_start") or "").strip()
     window_end = str(base.get("window_end") or "").strip()
     if not TIME_RE.match(window_start) or not TIME_RE.match(window_end):
@@ -234,6 +245,7 @@ def _prepare(body: dict, user_id: int, existing: dict | None = None) -> dict:
         "ring_ms": ring_ms,
         "interval_min": interval_min,
         "interval_max": interval_max,
+        "interval_sec": interval_sec,
         "window_start": window_start,
         "window_end": window_end,
         "days": clean_days,
@@ -288,6 +300,7 @@ def _public(row: dict, stats: dict | None = None) -> dict:
         "ring_ms": row["ring_ms"],
         "interval_min": row["interval_min"],
         "interval_max": row["interval_max"],
+        "interval_sec": int(row.get("interval_sec") or 0),
         "window_start": row["window_start"],
         "window_end": row["window_end"],
         "days": _loads(row["days"], []),
@@ -368,16 +381,16 @@ def create_campaign(ctx):
     cid = core.ex(
         """
         INSERT INTO campaigns(user_id, name, kind, list_id, audio_id, number_id,
-                              ring_ms, interval_min, interval_max, window_start,
+                              ring_ms, interval_min, interval_max, interval_sec, window_start,
                               window_end, days, daily_cap, retry_no_answer, record_audio,
                               status, post_rules, remarketing_campaign_id, single_call,
                               single_contact_id, created_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'draft',?,?,?,?,?)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'draft',?,?,?,?,?)
         """,
         (
             ctx.user_id, data["name"], data["kind"], data["list_id"], data["audio_id"],
             data["number_id"], data["ring_ms"], data["interval_min"], data["interval_max"],
-            data["window_start"], data["window_end"], json.dumps(data["days"]),
+            data["interval_sec"], data["window_start"], data["window_end"], json.dumps(data["days"]),
             data["daily_cap"], data["retry_no_answer"], data["record_audio"],
             json.dumps(data["post_rules"], ensure_ascii=False),
             data["remarketing_campaign_id"], data["single_call"], data["single_contact_id"], now,
@@ -396,15 +409,16 @@ def create_campaign(ctx):
         retry_id = core.ex(
             """
             INSERT INTO campaigns(user_id, name, kind, list_id, audio_id, number_id,
-                                  ring_ms, interval_min, interval_max, window_start,
+                                  ring_ms, interval_min, interval_max, interval_sec, window_start,
                                   window_end, days, daily_cap, retry_no_answer, record_audio,
                                   status, post_rules, remarketing_campaign_id, created_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'draft',?,NULL,?)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'draft',?,NULL,?)
             """,
             (
                 ctx.user_id, retry_data["name"], retry_data["kind"], retry_data["list_id"],
                 retry_data["audio_id"], retry_data["number_id"], retry_data["ring_ms"],
                 retry_data["interval_min"], retry_data["interval_max"],
+                retry_data["interval_sec"],
                 retry_data["window_start"], retry_data["window_end"],
                 json.dumps(retry_data["days"]), retry_data["daily_cap"],
                 retry_data["retry_no_answer"], retry_data["record_audio"],
@@ -455,9 +469,11 @@ def get_campaign(ctx):
         (cid, page_size, (page - 1) * page_size),
     )
     pages = max(1, (total + page_size - 1) // page_size)
+    stats = _stats(cid)
+    public = _public(row, stats)
     return 200, {
-        "campaign": _public(row),
-        "stats": _public(row)["stats"],
+        "campaign": public,
+        "stats": public["stats"],
         "jobs": [_job_payload(j) for j in jobs],
         "page": page,
         "pages": pages,
@@ -481,14 +497,15 @@ def update_campaign(ctx):
         """
         UPDATE campaigns
            SET name=?, kind=?, list_id=?, audio_id=?, number_id=?, ring_ms=?,
-               interval_min=?, interval_max=?, window_start=?, window_end=?,
+               interval_min=?, interval_max=?, interval_sec=?, window_start=?, window_end=?,
                days=?, daily_cap=?, retry_no_answer=?, record_audio=?, post_rules=?,
                remarketing_campaign_id=?, single_call=?, single_contact_id=?
          WHERE id=? AND user_id=?
         """,
         (
             data["name"], data["kind"], data["list_id"], data["audio_id"], data["number_id"],
-            data["ring_ms"], data["interval_min"], data["interval_max"], data["window_start"],
+            data["ring_ms"], data["interval_min"], data["interval_max"], data["interval_sec"],
+            data["window_start"],
             data["window_end"], json.dumps(data["days"]), data["daily_cap"],
             data["retry_no_answer"], data["record_audio"],
             json.dumps(data["post_rules"], ensure_ascii=False),

@@ -1000,41 +1000,76 @@
     return new File([bytes], filename || "arquivo", { type: mime || "application/octet-stream" });
   }
 
+  async function resolveChatId(reply) {
+    const W = window.WPP;
+    const digits = String(reply.phone || "").replace(/\D/g, "");
+    let id = String(reply.chatId || reply.chat_id || "");
+    if (/@lid/i.test(id)) {
+      if (W && W.contact && typeof W.contact.getPnLidEntry === "function") {
+        try {
+          const entry = await W.contact.getPnLidEntry(id);
+          const pn = entry && entry.phoneNumber && entry.phoneNumber.id;
+          if (pn) return String(pn).replace(/\D/g, "") + "@c.us";
+        } catch (err) {
+          /* segue para o telefone conhecido */
+        }
+      }
+      return digits ? digits + "@c.us" : id;
+    }
+    if (!id && digits) return digits + "@c.us";
+    if (id && !id.includes("@")) return id.replace(/\D/g, "") + "@c.us";
+    return id;
+  }
+
   async function sendReply(reply) {
     const W = window.WPP;
     if (!W || !W.chat) throw new Error("O WhatsApp Web ainda não está pronto para enviar.");
-    const chatId = reply.chatId || reply.chat_id;
+    const chatId = await resolveChatId(reply);
     if (!chatId) throw new Error("Resposta sem conversa de destino.");
 
     if (reply.delayMs) await sleep(Math.min(120000, Number(reply.delayMs) || 0));
 
-    const sent = [];
-    if (reply.text) {
-      await W.chat.sendTextMessage(chatId, String(reply.text));
-      sent.push("mensagem");
+    async function deliver(target) {
+      const sent = [];
+      if (reply.text) {
+        await W.chat.sendTextMessage(target, String(reply.text));
+        sent.push("mensagem");
+      }
+      if (reply.audio && reply.audio.dataUrl) {
+        const audioName = reply.audio.name || "audio.mp3";
+        const audioMime = reply.audio.mime || "audio/mpeg";
+        await W.chat.sendFileMessage(target, dataUrlToFile(reply.audio.dataUrl, audioName, audioMime), {
+          type: "audio",
+          filename: audioName,
+          mimetype: audioMime,
+          ptt: /ogg|opus/i.test(audioMime)
+        });
+        sent.push("audio");
+      }
+      if (reply.document && reply.document.dataUrl) {
+        const docName = reply.document.name || "documento.pdf";
+        const docMime = reply.document.mime || "application/pdf";
+        await W.chat.sendFileMessage(target, dataUrlToFile(reply.document.dataUrl, docName, docMime), {
+          type: "document",
+          filename: docName,
+          mimetype: docMime
+        });
+        sent.push("documento");
+      }
+      return { ok: true, sent: sent };
     }
-    if (reply.audio && reply.audio.dataUrl) {
-      const audioName = reply.audio.name || "audio.mp3";
-      const audioMime = reply.audio.mime || "audio/mpeg";
-      await W.chat.sendFileMessage(chatId, dataUrlToFile(reply.audio.dataUrl, audioName, audioMime), {
-        type: "audio",
-        filename: audioName,
-        mimetype: audioMime,
-        ptt: /ogg|opus/i.test(audioMime)
-      });
-      sent.push("audio");
+
+    try {
+      return await deliver(chatId);
+    } catch (err) {
+      // "wid error: invalid" = destino @lid sem numero na cache; tenta pelo telefone
+      const message = (err && err.message) || String(err);
+      const digits = String(reply.phone || "").replace(/\D/g, "");
+      if (digits && /wid|invalid/i.test(message) && !chatId.startsWith(digits)) {
+        return await deliver(digits + "@c.us");
+      }
+      throw err;
     }
-    if (reply.document && reply.document.dataUrl) {
-      const docName = reply.document.name || "documento.pdf";
-      const docMime = reply.document.mime || "application/pdf";
-      await W.chat.sendFileMessage(chatId, dataUrlToFile(reply.document.dataUrl, docName, docMime), {
-        type: "document",
-        filename: docName,
-        mimetype: docMime
-      });
-      sent.push("documento");
-    }
-    return { ok: true, sent: sent };
   }
 
   const seenInbound = new Set();

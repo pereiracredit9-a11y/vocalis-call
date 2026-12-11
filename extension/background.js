@@ -646,7 +646,11 @@ async function maybeClaim(wa) {
       worker_id: await workerId(),
       number_ids: [auth.numberId]
     });
-    await setEngine({ claimFailures: 0, nextClaimAt: Date.now() + CLAIM_IDLE_MS });
+    await setEngine({
+      claimFailures: 0,
+      nextClaimAt: Date.now() + Math.max(CLAIM_IDLE_MS, Number(res && res.next_dial_in_ms) || 0)
+    });
+    if (res && res.next_dial_in_ms) armTick(Number(res.next_dial_in_ms) + 250);
     const job = res && res.job;
     if (job && job.id != null) await startJob(job);
   } catch (err) {
@@ -884,14 +888,17 @@ async function flushOutbox(wa) {
     const res = await api("/api/internal/worker/outbox/claim", { worker_id: await workerId() });
     const list = (res && res.messages) || [];
     for (const item of list) {
-      const target = item.chat_id || item.phone;
+      const phone = String(item.phone || "").replace(/\D/g, "");
+      const rawChat = String(item.chat_id || "");
+      // conversa @lid nao e um destino valido para envio: o telefone manda
+      const target = rawChat && !/@lid/i.test(rawChat) ? rawChat : (phone ? phone + "@c.us" : rawChat);
       try {
         if (!target) throw new Error("Mensagem sem telefone de destino.");
         const chatId = String(target).includes("@") ? String(target) : String(target) + "@c.us";
         const answer = await chrome.tabs.sendMessage(tab.id, {
           type: "page",
           method: "sendReply",
-          args: [{ chatId: chatId, text: item.text }]
+          args: [{ chatId: chatId, phone: phone || null, text: item.text }]
         });
         if (!answer || answer.ok === false) throw new Error((answer && answer.error) || "O WhatsApp nao confirmou o envio.");
         await api("/api/internal/worker/outbox/" + item.id + "/result", { ok: true });
@@ -1123,7 +1130,10 @@ async function finishJob(jobId, outcome, opts) {
     });
     await addLog(resultLabel(result) + " · " + (contact.phone || "contato"), result === "error" ? "bad" : "ok");
     await clearJob();
-    await setEngine({ nextClaimAt: Date.now() + 1500 });
+    // intervalo da campanha entre uma ligacao e outra (0 = padrao de 1,5 s)
+    const gapMs = Math.max(0, Number((job.campaign && job.campaign.interval_sec) || 0) * 1000);
+    await setEngine({ nextClaimAt: Date.now() + Math.max(1500, gapMs) });
+    if (gapMs > 0) armTick(gapMs + 250);
   } catch (err) {
     console.warn("[vocalis] finishJob", err);
   } finally {
@@ -1236,6 +1246,14 @@ function ensureLoop() {
   loopTimer = setInterval(() => {
     tick().catch(() => {});
   }, HEARTBEAT_MS);
+}
+
+/* acorda o loop no instante certo (intervalo entre ligacoes) */
+function armTick(delayMs) {
+  const ms = Math.max(1500, Math.min(120000, Number(delayMs) || 0));
+  setTimeout(() => {
+    tick().catch(() => {});
+  }, ms);
 }
 
 async function setup() {

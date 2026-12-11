@@ -431,6 +431,7 @@ def _candidates(user_id: int, number_ids: list[int]) -> list[dict]:
         SELECT j.id, j.number_id, j.chat_id, j.attempts,
                c.id AS c_id, c.name AS c_name, c.kind AS c_kind, c.ring_ms AS c_ring_ms,
                c.post_rules AS c_rules, c.audio_id AS c_audio_id, c.days AS c_days,
+               c.interval_sec AS c_interval_sec,
                c.window_start AS c_window_start, c.window_end AS c_window_end,
                c.daily_cap AS c_daily_cap, c.record_audio AS c_record_audio,
                ct.name AS ct_name, ct.phone AS ct_phone, ct.vars AS ct_vars,
@@ -475,6 +476,32 @@ def _campaign_open(camp: dict, now_local: _dt.datetime) -> bool:
     return current >= start or current <= end
 
 
+def _gap_wait_ms(camp: dict) -> int:
+    """Quanto falta para o proximo job desta campanha poder sair (intervalo em segundos)."""
+    try:
+        gap = int(camp.get("c_interval_sec") or 0)
+    except Exception:
+        gap = 0
+    if gap <= 0:
+        return 0
+    row = core.q1(
+        "SELECT MAX(claimed_at) AS last FROM jobs WHERE campaign_id=? AND claimed_at IS NOT NULL",
+        (camp["c_id"],),
+    )
+    raw = str((row or {}).get("last") or "")
+    if not raw:
+        return 0
+    try:
+        last = _dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if last.tzinfo is None:
+            last = last.replace(tzinfo=_dt.timezone.utc)
+        elapsed = (_dt.datetime.now(_dt.timezone.utc) - last).total_seconds()
+    except Exception:
+        return 0
+    rest = gap - elapsed
+    return int(rest * 1000) if rest > 0 else 0
+
+
 def _under_cap(campaign_id: int, cap) -> bool:
     limit = _as_int(cap)
     if limit <= 0:
@@ -504,19 +531,28 @@ def worker_claim(ctx):
             nid = _as_int(item)
             if nid > 0 and nid not in number_ids:
                 number_ids.append(nid)
-    now_local = _dt.datetime.now()
+    now_local = core.local_now()
 
     with core.tx():
         choice = None
+        wait_ms = 0
+        gated: set[int] = set()
         for row in _candidates(user["id"], number_ids):
             if not _campaign_open(row, now_local):
                 continue
             if not _under_cap(row["c_id"], row["c_daily_cap"]):
                 continue
+            # intervalo fixo: a campanha espera o tempo entre uma ligacao e outra
+            if int(row["c_id"]) not in gated:
+                gap_left = _gap_wait_ms(row)
+                if gap_left > 0:
+                    gated.add(int(row["c_id"]))
+                    wait_ms = max(wait_ms, min(gap_left, 60000))
+                    continue
             choice = row
             break
         if not choice:
-            return 200, {"job": None}
+            return 200, {"job": None, "next_dial_in_ms": wait_ms}
 
         number_id = choice["number_id"]
         if number_id is None and number_ids:
@@ -556,6 +592,7 @@ def worker_claim(ctx):
             "id": choice["c_id"],
             "name": choice["c_name"],
             "kind": choice["c_kind"],
+            "interval_sec": int(choice["c_interval_sec"] or 0),
         },
         "audio": {
             "url": audio_url,
