@@ -116,6 +116,38 @@ def dashboard_summary(ctx):
     uid = ctx.user_id
     today = core.today()
 
+    # periodo do painel: hoje, ontem, 7 ou 30 dias
+    today_date = _dt.date.fromisoformat(today)
+    period = str(ctx.query.get("range") or ctx.query.get("periodo") or "hoje").strip().lower()
+    windows = {
+        "hoje": 1,
+        "ontem": 1,
+        "7d": 7,
+        "30d": 30,
+    }
+    if period not in windows:
+        period = "hoje"
+    span = windows[period]
+    if period == "hoje":
+        start = end = today
+        prev_start = prev_end = (today_date - _dt.timedelta(days=1)).isoformat()
+        previous_label = "vs. ontem"
+        range_label = "hoje"
+    elif period == "ontem":
+        end = (today_date - _dt.timedelta(days=1)).isoformat()
+        start = end
+        prev_end = (today_date - _dt.timedelta(days=2)).isoformat()
+        prev_start = prev_end
+        previous_label = "vs. anteontem"
+        range_label = "ontem"
+    else:
+        start = (today_date - _dt.timedelta(days=span - 1)).isoformat()
+        end = today
+        prev_end = (today_date - _dt.timedelta(days=span)).isoformat()
+        prev_start = (today_date - _dt.timedelta(days=span * 2 - 1)).isoformat()
+        previous_label = f"vs. {span} dias anteriores"
+        range_label = f"ultimos {span} dias"
+
     cutoff = (
         _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(seconds=_WORKER_WINDOW_SECONDS)
     ).replace(microsecond=0).isoformat()
@@ -130,22 +162,23 @@ def dashboard_summary(ctx):
 
     active = core.q1(
         "SELECT id,name,status,kind,list_id,audio_id,number_id,created_at "
-        "FROM campaigns WHERE user_id=? AND status='running' ORDER BY id DESC LIMIT 1",
+        "FROM campaigns WHERE user_id=? AND status='running' AND single_call=0"
+        " ORDER BY id DESC LIMIT 1",
         (uid,),
     )
 
     answered_case = _answered_case()
     # calls e jobs: a mesma ligacao pode estar registrada nos dois lugares
-    kpi_row = core.q1(
-        f"""
+    kpi_sql = f"""
         WITH base AS (
             SELECT c.id, c.result, c.ring_ms
               FROM calls c
-             WHERE c.user_id=? AND {core.local_date("c.ended_at")}=?
+             WHERE c.user_id=? AND {core.local_date("c.ended_at")} BETWEEN ? AND ?
             UNION ALL
             SELECT j.id, j.result, j.ring_ms
               FROM jobs j
-             WHERE j.user_id=? AND j.status='done' AND {core.local_date("j.ended_at")}=?
+             WHERE j.user_id=? AND j.status='done'
+               AND {core.local_date("j.ended_at")} BETWEEN ? AND ?
                AND NOT EXISTS (SELECT 1 FROM calls c2 WHERE c2.job_id=j.id AND c2.user_id=j.user_id)
         )
         SELECT COUNT(*) AS calls,
@@ -153,9 +186,9 @@ def dashboard_summary(ctx):
                COALESCE(SUM(CASE WHEN result='listened' THEN 1 ELSE 0 END),0) AS listened,
                AVG(CASE WHEN ring_ms>0 THEN ring_ms END) AS avg_ring
           FROM base
-        """ % answered_case,
-        (uid, today, uid, today),
-    ) or {}
+        """ % answered_case
+    kpi_row = core.q1(kpi_sql, (uid, start, end, uid, start, end)) or {}
+    prev_row = core.q1(kpi_sql, (uid, prev_start, prev_end, uid, prev_start, prev_end)) or {}
     total_row = core.q1("SELECT COUNT(*) AS n FROM calls WHERE user_id=?", (uid,)) or {}
 
     calls_today = _int(kpi_row.get("calls"))
@@ -164,8 +197,9 @@ def dashboard_summary(ctx):
         " COALESCE(SUM(CASE WHEN status='done' THEN 1 ELSE 0 END),0) AS done,"
         " COALESCE(SUM(CASE WHEN status IN ('skipped','failed') THEN 1 ELSE 0 END),0) AS missed"
         " FROM jobs WHERE user_id=?"
-        f" AND ({core.local_date('created_at')}=? OR {core.local_date('ended_at')}=?)",
-        (uid, today, today),
+        f" AND ({core.local_date('created_at')} BETWEEN ? AND ?"
+        f" OR {core.local_date('ended_at')} BETWEEN ? AND ?)",
+        (uid, start, end, start, end),
     ) or {}
     pending_row = core.q1(
         "SELECT COUNT(*) AS n FROM jobs WHERE user_id=? AND status IN ('queued','running')",
@@ -194,6 +228,7 @@ def dashboard_summary(ctx):
 
     kpis = {
         "calls_today": calls_today,
+        "answered_count": _int(kpi_row.get("answered")),
         "answered_rate": _pct(kpi_row.get("answered"), calls_today),
         "listened_rate": _pct(kpi_row.get("listened"), calls_today),
         "avg_ring_ms": int(round(float(kpi_row.get("avg_ring") or 0))),
@@ -206,20 +241,21 @@ def dashboard_summary(ctx):
         "score_grade": grade,
     }
 
-    # serie dos ultimos 14 dias, com zeros onde nao houve ligacao
+    # serie do ritmo: acompanha o periodo escolhido, com no minimo 7 dias
+    chart_days = max(span, 7)
     first_day = (
-        _dt.date.fromisoformat(today) - _dt.timedelta(days=13)
+        _dt.date.fromisoformat(end) - _dt.timedelta(days=chart_days - 1)
     ).isoformat()
     grouped = core.q(
         f"SELECT {core.local_date('ended_at')} AS day, COUNT(*) AS calls,"
         f" COALESCE(SUM({answered_case}),0) AS answered "
-        f"FROM calls WHERE user_id=? AND {core.local_date('ended_at')}>=? "
+        f"FROM calls WHERE user_id=? AND {core.local_date('ended_at')} BETWEEN ? AND ? "
         "GROUP BY day ORDER BY day",
-        (uid, first_day),
+        (uid, first_day, end),
     )
     by_day = {r["day"]: r for r in grouped}
     series = []
-    for day in _days_between(first_day, today) or []:
+    for day in _days_between(first_day, end) or []:
         row = by_day.get(day) or {}
         series.append({
             "day": day,
@@ -234,8 +270,9 @@ def dashboard_summary(ctx):
         "FROM calls c "
         "LEFT JOIN contacts ct ON ct.id=c.contact_id "
         "LEFT JOIN campaigns cp ON cp.id=c.campaign_id "
-        "WHERE c.user_id=? ORDER BY c.ended_at DESC, c.id DESC LIMIT 8",
-        (uid,),
+        "WHERE c.user_id=? AND " + core.local_date("c.ended_at") + " BETWEEN ? AND ?"
+        " ORDER BY c.ended_at DESC, c.id DESC LIMIT 8",
+        (uid, start, end),
     )
     recent = [{
         "id": r["id"],
@@ -247,9 +284,9 @@ def dashboard_summary(ctx):
 
     result_rows = core.q(
         "SELECT COALESCE(result,'') AS result, COUNT(*) AS n FROM calls"
-        " WHERE user_id=? AND " + core.local_date("ended_at") + "=?"
+        " WHERE user_id=? AND " + core.local_date("ended_at") + " BETWEEN ? AND ?"
         " GROUP BY COALESCE(result,'') ORDER BY n DESC",
-        (uid, today),
+        (uid, start, end),
     )
     results = [{
         "result": r.get("result") or "",
@@ -263,7 +300,7 @@ def dashboard_summary(ctx):
         " COALESCE(SUM(CASE WHEN j.ended_at IS NOT NULL"
         "   OR j.status NOT IN ('queued','running') THEN 1 ELSE 0 END),0) AS done "
         "FROM campaigns cp LEFT JOIN jobs j ON j.campaign_id=cp.id "
-        "WHERE cp.user_id=? GROUP BY cp.id ORDER BY cp.id DESC LIMIT 14",
+        "WHERE cp.user_id=? AND cp.single_call=0 GROUP BY cp.id ORDER BY cp.id DESC LIMIT 14",
         (uid,),
     )
     campaigns = []
@@ -284,6 +321,16 @@ def dashboard_summary(ctx):
         "worker_online": _int(worker.get("n")) > 0,
         "numbers_online": _int(online.get("n")),
         "active_campaign": active,
+        "range": period,
+        "range_label": range_label,
+        "chart_days": chart_days,
+        "previous_label": previous_label,
+        "period": {"start": start, "end": end, "previous_start": prev_start, "previous_end": prev_end},
+        "previous": {
+            "calls": _int(prev_row.get("calls")),
+            "answered": _int(prev_row.get("answered")),
+            "answered_rate": _pct(prev_row.get("answered"), _int(prev_row.get("calls")) or 0),
+        },
         "kpis": kpis,
         "series": series,
         "results": results,

@@ -141,6 +141,37 @@ export async function render(view, ctx) {
     });
   }
 
+  async function removeCampaign(campaign) {
+    try {
+      await api(`/app/campaigns/${campaign.id}`, { method: "DELETE" });
+      toast("Campanha apagada", { kind: "ok" });
+      if (detail && detail.id === campaign.id) {
+        if (detailModalRef && detailModalRef.close) detailModalRef.close();
+        detail = null;
+        location.hash = "#/campanhas";
+      }
+      await load();
+    } catch (err) {
+      toast(err.message || "Nao foi possivel apagar", { kind: "bad" });
+    }
+  }
+
+  function confirmDelete(campaign) {
+    modal({
+      title: "Apagar campanha",
+      sub: campaign.name,
+      body: h("div", { class: "stack", style: { gap: "8px" } },
+        h("p", { class: "muted", style: { margin: 0 } },
+          "A campanha e a fila dela saem do painel. O historico de ligacoes ja feitas continua nos relatorios."),
+        h("p", { class: "dim", style: { margin: 0, fontSize: "12px" } },
+          "Essa acao nao pode ser desfeita.")),
+      actions: [
+        { label: "Cancelar", kind: "ghost" },
+        { label: "Apagar", kind: "danger", onClick: () => removeCampaign(campaign) },
+      ],
+    });
+  }
+
   function actionButtons(campaign) {
     const items = [];
     if (campaign.status === "draft" || campaign.status === "done") {
@@ -165,6 +196,8 @@ export async function render(view, ctx) {
       items.push(h("button", { class: "btn ghost sm", onClick: () => exportCsv(campaign) },
         h("span", { html: icon("download", 14) }), "CSV"));
     }
+    items.push(h("button", { class: "btn ghost sm", onClick: () => confirmDelete(campaign), title: "Apagar campanha" },
+      h("span", { html: icon("trash", 14) }), "Apagar"));
     return h("div", { class: "row wrap", style: { gap: "8px" } }, items);
   }
 

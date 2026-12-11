@@ -100,8 +100,9 @@ function lineChart(series) {
     return `<line class="lc-grid" x1="${L}" x2="${W - R}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}"/>`;
   }).join("");
   const yLabels = [1, 0.5, 0].map((f) => `<span>${fmt.num(Math.round(top * f))}</span>`).join("");
+  const xStep = labels.length > 20 ? 5 : labels.length > 10 ? 2 : 1;
   const xLabels = labels.map((l, i) => {
-    const show = i % 2 === 0 || i === labels.length - 1;
+    const show = i % xStep === 0 || i === labels.length - 1;
     return `<span>${show ? l : ""}</span>`;
   }).join("");
 
@@ -173,6 +174,9 @@ export async function render(view, ctx) {
   let stopPoll = null;
   let searchTerm = "";
   let cache = { recent: [], summary: null };
+  let period = "hoje";
+  const PERIODS = [["hoje", "Hoje"], ["ontem", "Ontem"], ["7d", "7 dias"], ["30d", "30 dias"]];
+  const periodLabel = () => (period === "hoje" ? "hoje" : period === "ontem" ? "ontem" : `ultimos ${period === "7d" ? 7 : 30} dias`);
 
   const chartSig = { value: "" };
   const activitySig = { value: "" };
@@ -186,6 +190,7 @@ export async function render(view, ctx) {
   const noticeHost = h("div");
 
   const callsValue = h("div", { class: "cc-value" }, "—");
+  const callsLabel = h("span", null, "Ligacoes hoje");
   const callsTrend = h("span", { class: "cc-trend" }, "—");
   const callsFoot = h("span", { class: "cc-foot" }, "carregando...");
 
@@ -204,14 +209,15 @@ export async function render(view, ctx) {
 
   function miniDonut(cap) {
     const num = h("span", { class: "cc-donut-num" }, "—");
+    const capEl = h("span", { class: "cc-donut-cap" }, cap);
     const svg = h("div", { class: "cc-ring-box", html:
       '<svg class="cc-ring" viewBox="0 0 96 96" aria-hidden="true">' +
         '<circle class="cc-ring-track" cx="48" cy="48" r="40"/>' +
         '<circle class="cc-ring-arc" cx="48" cy="48" r="40"/>' +
       "</svg>" });
     const el = h("div", { class: "cc-donut" }, svg,
-      h("div", { class: "cc-donut-hole" }, num, h("span", { class: "cc-donut-cap" }, cap)));
-    return { el, num, arc: el.querySelector(".cc-ring-arc") };
+      h("div", { class: "cc-donut-hole" }, num, capEl));
+    return { el, num, cap: capEl, arc: el.querySelector(".cc-ring-arc") };
   }
   const callsRing = miniDonut("vs. ontem");
   const rateRing = miniDonut("audio completo");
@@ -230,6 +236,7 @@ export async function render(view, ctx) {
         h("div", { class: "skel", style: { height: "8px", width: "30%" } })),
       h("div", { class: "skel", style: { height: "20px", width: "42px", borderRadius: "8px" } }))));
 
+  const ringCap = h("span", { class: "donut-cap" }, "score do dia");
   const ring = h("div", { class: "donut" },
     h("div", { class: "ring-box", html:
       '<svg class="ring" viewBox="0 0 164 164" aria-hidden="true">' +
@@ -241,7 +248,7 @@ export async function render(view, ctx) {
       "</svg>" }),
     h("div", { class: "donut-hole" },
       h("b", { class: "donut-value" }, "—"),
-      h("span", { class: "donut-cap" }, "score do dia")));
+      ringCap));
   const ringArc = ring.querySelector(".ring-arc");
   const scoreNum = ring.querySelector(".donut-value");
   const scoreGrade = h("span", { class: "pill info" }, "sem dados");
@@ -270,14 +277,30 @@ export async function render(view, ctx) {
     },
   });
 
+  const dashSub = h("p", null, "Aqui esta o resumo das suas ligacoes de hoje.");
+  const periodButtons = [];
+  const periodSeg = h("div", { class: "seg" },
+    PERIODS.map(([key, label]) => {
+      const btn = h("button", { type: "button", class: key === period ? "on" : "" }, label);
+      btn.addEventListener("click", async () => {
+        if (period === key) return;
+        period = key;
+        periodButtons.forEach(([k, el]) => el.classList.toggle("on", k === period));
+        await refresh();
+      });
+      periodButtons.push([key, btn]);
+      return btn;
+    }));
+
   const head = h("header", { class: "dash-head" },
     h("div", { class: "dash-hello" },
       h("span", { class: "dash-eyebrow" }, today),
       h("h2", null, "Ola, ", h("span", null, firstName || "tudo certo"), "!"),
-      h("p", null, "Aqui esta o resumo das suas ligacoes de hoje."),
+      dashSub,
       h("div", { class: "dash-statusline" }, heroDot, heroStatus),
     ),
     h("div", { class: "dash-tools" },
+      periodSeg,
       h("label", { class: "dash-search" }, h("span", { html: icon("search", 16) }), searchInput),
       h("button", {
         class: "dash-icon-btn", "aria-label": "Relatorios",
@@ -311,16 +334,17 @@ export async function render(view, ctx) {
   }
 
   const cards = h("div", { class: "dash-cards" },
-    creditCard("blue", { label: "Ligacoes hoje", iconName: "phone", value: callsValue, trend: callsTrend, foot: callsFoot, ring: callsRing }),
+    creditCard("blue", { label: callsLabel, iconName: "phone", value: callsValue, trend: callsTrend, foot: callsFoot, ring: callsRing }),
     creditCard("dark", { label: "Taxa de atendimento", iconName: "check", value: rateValue, trend: rateTrend, foot: rateFoot, ring: rateRing }),
   );
 
   // ------------------------------------------------------------ grafico
+  const chartSub = h("div", { class: "sub" }, "ultimos 14 dias");
   const chartPanel = h("section", { class: "card dash-card chart-panel" },
     h("div", { class: "dash-card-head" },
       h("div", null,
         h("h3", null, "Ritmo das ligacoes"),
-        h("div", { class: "sub" }, "ultimos 14 dias")),
+        chartSub),
       h("div", { class: "dash-legend" },
         h("span", null, h("i", { class: "lg-dot blue" }), "Ligacoes"),
         h("span", null, h("i", { class: "lg-dot sky" }), "Atendidas"))),
@@ -331,12 +355,14 @@ export async function render(view, ctx) {
   );
 
   // ------------------------------------------------------------ atividade
+  const activitySub = h("div", { class: "sub" }, "resultado das ligacoes de hoje");
+  const activityPill = h("span", { class: "pill info" }, "hoje");
   const activityPanel = h("section", { class: "card dash-card activity-panel" },
     h("div", { class: "dash-card-head" },
       h("div", null,
         h("h3", null, "Atividade"),
-        h("div", { class: "sub" }, "resultado das ligacoes de hoje")),
-      h("span", { class: "pill info" }, "hoje")),
+        activitySub),
+      activityPill),
     h("div", { class: "dash-card-body" }, activityHost),
     h("a", { class: "dash-card-link", href: "#/relatorios" },
       "Ver relatorio completo", h("span", { html: icon("arrow", 13) })),
@@ -349,11 +375,13 @@ export async function render(view, ctx) {
   const metricTile = (label, value) => h("div", { class: "score-metric" },
     h("span", { class: "score-metric-lbl" }, label), value);
 
+  const scoreTitle = h("h3", null, "Placar do dia");
+  const scoreSub = h("div", { class: "sub" }, "qualidade das chamadas");
   const scorePanel = h("section", { class: "card dash-card score-panel" },
     h("div", { class: "dash-card-head" },
       h("div", null,
-        h("h3", null, "Placar do dia"),
-        h("div", { class: "sub" }, "qualidade das chamadas")),
+        scoreTitle,
+        scoreSub),
       scoreGrade),
     h("div", { class: "dash-card-body" },
       h("div", { class: "score-hero" },
@@ -490,15 +518,16 @@ export async function render(view, ctx) {
   }
 
   function deltaChip(el, { current, previous, mode = "pct", label = "vs. ontem" }) {
+    const past = String(label || "").replace(/^vs\.\s*/i, "");
     el.className = "cc-trend";
     if (previous === null || previous === undefined) {
       el.classList.add("flat");
-      el.textContent = "primeiro dia";
+      el.textContent = "sem comparativo";
       return;
     }
-    if (previous === 0) {
+    if (previous === 0 && mode !== "pts") {
       el.classList.add("flat");
-      el.textContent = current > 0 ? "sem base ontem" : "sem ligacoes ontem";
+      el.textContent = current > 0 ? `sem base em ${past}` : `sem ligacoes em ${past}`;
       return;
     }
     const diff = mode === "pts"
@@ -519,35 +548,43 @@ export async function render(view, ctx) {
 
   function paintCards(summary) {
     const k = summary.kpis || {};
-    const series = Array.isArray(summary.series) ? summary.series : [];
-    const last = series[series.length - 1] || {};
-    const prev = series.length > 1 ? series[series.length - 2] : null;
-    const todayCalls = n(last.calls);
-    const prevCalls = prev ? n(prev.calls) : null;
-    const todayAnswered = n(last.answered);
-    const prevAnswered = prev ? n(prev.answered) : null;
+    const prev = summary.previous || {};
+    const rangeLabel = summary.range_label || "hoje";
+    const prevLabel = summary.previous_label || "vs. ontem";
+    const hasPrev = prev.calls !== null && prev.calls !== undefined;
+    const prevCalls = hasPrev ? n(prev.calls) : null;
+    const prevRate = hasPrev && prev.calls > 0 && prev.answered_rate !== null
+      ? n(prev.answered_rate)
+      : null;
     const rate = n(k.answered_rate);
-    const prevRate = prevCalls ? (prevAnswered / prevCalls) * 100 : null;
+
+    const scope = rangeLabel === "hoje"
+      ? "Ligacoes hoje"
+      : rangeLabel === "ontem"
+        ? "Ligacoes ontem"
+        : `Ligacoes · ${rangeLabel.replace(/^ultimos\s+/, "")}`;
+    callsLabel.textContent = scope;
 
     callsValue.replaceChildren(fmt.num(k.calls_today), h("small", null, " ligacoes"));
     callsFoot.textContent = `${fmt.num(k.calls_total)} no total`;
-    deltaChip(callsTrend, { current: todayCalls, previous: prevCalls });
+    deltaChip(callsTrend, { current: n(k.calls_today), previous: prevCalls, label: prevLabel });
 
     rateValue.replaceChildren(fmt.pct(rate), h("small", null, " de atendimento"));
-    rateFoot.textContent = `${fmt.num(todayAnswered)} de ${fmt.num(todayCalls)} hoje`;
-    deltaChip(rateTrend, { current: rate, previous: prevRate, mode: "pts" });
+    rateFoot.textContent = `${fmt.num(k.answered_count)} de ${fmt.num(k.calls_today)} · ${rangeLabel}`;
+    deltaChip(rateTrend, { current: rate, previous: prevRate, mode: "pts", label: prevLabel });
 
     const totalCalls = n(k.calls_total);
     let callsRingPct = 0;
     let callsRingTxt = "—";
     if (prevCalls !== null && prevCalls > 0) {
-      const diff = ((todayCalls - prevCalls) / prevCalls) * 100;
+      const diff = ((n(k.calls_today) - prevCalls) / prevCalls) * 100;
       callsRingPct = Math.max(0, Math.min(100, Math.abs(diff)));
       callsRingTxt = `${diff >= 0 ? "+" : ""}${Math.round(diff)}%`;
     } else if (totalCalls > 0) {
-      callsRingPct = Math.min(100, (todayCalls / totalCalls) * 100);
+      callsRingPct = Math.min(100, (n(k.calls_today) / totalCalls) * 100);
       callsRingTxt = `${Math.round(callsRingPct)}%`;
     }
+    callsRing.cap.textContent = prevLabel.replace(" anteriores", "");
     callsRing.el.style.setProperty("--p", String(Math.round(callsRingPct)));
     setArc(callsRing.arc, callsRingPct);
     callsRing.num.textContent = callsRingTxt;
@@ -560,6 +597,8 @@ export async function render(view, ctx) {
 
   function paintChart(summary) {
     const series = Array.isArray(summary.series) ? summary.series : [];
+    const days = n(summary.chart_days) || series.length;
+    chartSub.textContent = days ? `ultimos ${days} dias` : "periodo atual";
     const total = series.reduce((acc, s) => acc + n(s.calls), 0);
     const answered = series.reduce((acc, s) => acc + n(s.answered), 0);
     const peak = series.reduce((acc, s) => Math.max(acc, n(s.calls)), 0);
@@ -583,6 +622,13 @@ export async function render(view, ctx) {
 
   function paintScore(summary) {
     const k = summary.kpis || {};
+    const rangeLabel = summary.range_label || "hoje";
+    scoreTitle.textContent = rangeLabel === "hoje"
+      ? "Placar do dia"
+      : rangeLabel === "ontem" ? "Placar de ontem" : "Placar do periodo";
+    scoreSub.textContent = rangeLabel === "hoje"
+      ? "qualidade das chamadas"
+      : `qualidade das chamadas · ${rangeLabel}`;
     const score = Math.max(0, Math.min(100, n(k.score)));
     const made = n(k.calls_made);
     const notMade = n(k.calls_not_made);
@@ -609,13 +655,19 @@ export async function render(view, ctx) {
     notMadeBar.style.width = `${total ? (notMade / total) * 100 : 0}%`;
     scoreNote.textContent = hasData
       ? `Atendimento ${fmt.pct(k.answered_rate)} · audio completo ${fmt.pct(k.listened_rate)} · toque ${fmt.dur(k.avg_ring_ms)}`
-      : "Atendimento e audicao aparecem quando houver ligacoes hoje.";
+      : `Atendimento e audicao aparecem quando houver ligacoes em ${rangeLabel}.`;
   }
 
   function paintActivity(summary) {
     const rows = Array.isArray(summary.results) ? summary.results : [];
+    const rangeLabel = summary.range_label || "hoje";
+    const short = rangeLabel === "hoje" || rangeLabel === "ontem"
+      ? rangeLabel
+      : rangeLabel.replace(/^ultimos\s+/, "");
+    activitySub.textContent = `resultado das ligacoes · ${rangeLabel}`;
+    activityPill.textContent = short;
     const total = rows.reduce((acc, r) => acc + n(r.count), 0);
-    const sig = `${total}|` + rows.map((r) => `${r.result}:${r.count}`).join(",");
+    const sig = `${rangeLabel}|${total}|` + rows.map((r) => `${r.result}:${r.count}`).join(",");
     if (activitySig.value === sig) return;
     activitySig.value = sig;
 
@@ -623,7 +675,7 @@ export async function render(view, ctx) {
       activityHost.replaceChildren(h("div", { class: "live-empty" },
         h("span", { html: icon("waveform", 24) }),
         h("b", null, "Nenhum resultado ainda"),
-        h("span", null, "As ligacoes de hoje aparecem aqui assim que terminarem.")));
+        h("span", null, `As ligacoes de ${rangeLabel} aparecem aqui assim que terminarem.`)));
       return;
     }
     activityHost.replaceChildren(...rows.slice(0, 6).map((row) => {
@@ -886,11 +938,15 @@ export async function render(view, ctx) {
   }
 
   async function refresh() {
-    const summary = await get("/app/dashboard/summary");
+    const summary = await get("/app/dashboard/summary", { range: period });
     const live = await get("/app/dashboard/live").catch(() => ({ calls: [] }));
     const autoreply = await get("/app/autoreply").catch(() => null);
     if (!alive) return;
     cache = { recent: summary.recent || [], summary };
+    const label = summary.range_label || "hoje";
+    dashSub.textContent = label === "hoje"
+      ? "Aqui esta o resumo das suas ligacoes de hoje."
+      : `Aqui esta o resumo das suas ligacoes de ${label}.`;
     const now = Date.now();
     paintHero(summary);
     paintNotice(summary);

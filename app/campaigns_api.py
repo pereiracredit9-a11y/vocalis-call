@@ -368,7 +368,14 @@ def _job_payload(row: dict) -> dict:
 # ---------------------------------------------------------------------------
 @core.get(r"/api/app/campaigns")
 def list_campaigns(ctx):
-    rows = core.q(CAMPAIGN_SELECT + " WHERE c.user_id=? ORDER BY c.id DESC", (ctx.user_id,))
+    # avulsas (um contato so) nao sao campanha: ficam na aba Avulsos
+    tipo = str(ctx.query.get("tipo") or "").strip().lower()
+    sql = CAMPAIGN_SELECT + " WHERE c.user_id=?"
+    if tipo in ("avulsas", "avulsa", "single", "1"):
+        sql += " AND c.single_call=1"
+    else:
+        sql += " AND c.single_call=0"
+    rows = core.q(sql + " ORDER BY c.id DESC", (ctx.user_id,))
     stats = _stats_rows([r["id"] for r in rows])
     return 200, {"campaigns": [_public(r, stats.get(int(r["id"]))) for r in rows]}
 
