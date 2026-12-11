@@ -1030,8 +1030,12 @@
     try {
       const W = window.WPP;
       const fn = W && W.chat && W.chat.getActiveChat;
-      if (typeof fn !== "function") return null;
-      const chat = fn.call(W.chat);
+      let chat = null;
+      if (typeof fn === "function") chat = fn.call(W.chat);
+      if (!chat) {
+        const models = chatModels() || [];
+        chat = models.find((c) => c && c.active) || null;
+      }
       const id = chat && chat.id && (chat.id._serialized || chat.id);
       return id ? String(id) : null;
     } catch (err) {
@@ -1177,15 +1181,48 @@
      de cada conversa e avisa o servidor, sem repetir a mesma mensagem. */
   const inboundMark = new Map();
 
-  function scanInbound() {
+  function chatModels() {
     const W = window.WPP;
     const store = W && W.whatsapp && W.whatsapp.ChatStore;
-    const models = store && (store.models || (typeof store.map === "function" ? store.map((c) => c) : null));
+    if (!store) return null;
+    try {
+      if (typeof store.getModelsArray === "function") {
+        const list = store.getModelsArray();
+        if (list && list.length) return list;
+      }
+    } catch (err) {
+      /* colecao em formato inesperado */
+    }
+    try {
+      if (typeof store.map === "function") {
+        const list = store.map((c) => c);
+        if (list && list.length) return list;
+      }
+    } catch (err) {
+      /* idem */
+    }
+    return null;
+  }
+
+  let scanReadySent = false;
+
+  function scanInbound() {
+    const models = chatModels();
     if (!models || !models.length) return;
+    if (!scanReadySent) {
+      scanReadySent = true;
+      post({ kind: "inboundReady", chats: models.length });
+    }
     for (const chat of models) {
       try {
-        const id = chat && chat.id && (chat.id._serialized || chat.id);
-        if (!id || /@g\.us|@broadcast|status@|newsletter/.test(id)) continue;
+        const wid = chat && chat.id;
+        const id = wid && (wid._serialized || wid);
+        if (!id) continue;
+        if (typeof wid.isUser === "function") {
+          if (!wid.isUser()) continue;
+        } else if (!/@c\.us|@lid/i.test(String(id))) {
+          continue;
+        }
         const last = chat.lastMessage;
         if (!last || !last.id) continue;
         const ts = Number(last.t || last.id.t || 0);

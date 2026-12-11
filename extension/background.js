@@ -1648,6 +1648,11 @@ async function handlePanelMessage(msg) {
       return handleInbound(msg);
     case "quickInfo":
       return quickReplyInfo();
+    case "quickLog": {
+      const text = String((msg && msg.text) || "").slice(0, 200);
+      if (text) await addLog(text, msg.kind || "info");
+      return { ok: true };
+    }
     case "quickAudio":
     case "quickReply":
       return sendQuickReply();
@@ -1699,15 +1704,22 @@ async function handleTabMessage(msg) {
     case "audioActivated":
       await probeWa().catch(() => {});
       break;
+    case "inboundReady":
+      await addLog("Mensagens recebidas: varredura ativa em " + (Number(msg.chats) || 0) + " conversas.", "ok");
+      break;
     default:
       break;
   }
 }
 
+// o content script tambem fala com o worker: pedidos da mensagem rapida vem
+// de uma aba, mas precisam de resposta (nao sao eventos soltos da pagina)
+const PANEL_CALLS_FROM_TAB = new Set(["quickInfo", "quickReply", "quickLog"]);
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   ensureLoop();
 
-  if (sender && sender.tab) {
+  if (sender && sender.tab && !PANEL_CALLS_FROM_TAB.has(msg && msg.type)) {
     handleTabMessage(msg).catch((err) => console.warn("[vocalis] mensagem da aba", err));
     sendResponse({ ok: true });
     return false;

@@ -69,6 +69,10 @@
       toBackground({ type: "callDone", jobId: msg.jobId, outcome: msg.outcome });
       return;
     }
+    if (msg.kind === "inboundReady") {
+      toBackground({ type: "inboundReady", chats: msg.chats });
+      return;
+    }
     if (msg.kind === "inbound") {
       toBackground({ type: "inbound", chatId: msg.chatId, phone: msg.phone, preview: msg.preview });
       return;
@@ -269,6 +273,18 @@
   const QUICK_ID = "vocalis-quick-audio";
   let quickLabelText = "";
   let quickBusy = false;
+  let quickWhy = "";
+  let quickLoggedAt = 0;
+
+  /* manda o motivo da ausencia para o log da extensao (throttle: 60s) */
+  function quickWhyIs(text) {
+    if (text === quickWhy) return;
+    quickWhy = text;
+    const now = Date.now();
+    if (now - quickLoggedAt < 60000) return;
+    quickLoggedAt = now;
+    toBackground({ type: "quickLog", text: "Mensagem rápida: " + text, kind: "info" });
+  }
 
   function quickAnchor() {
     const footer = document.querySelector("footer");
@@ -276,14 +292,20 @@
       const r = footer.getBoundingClientRect();
       if (r.height > 30 && r.width > 80) return { left: r.left, top: r.top };
     }
-    const main = document.querySelector("#main") || document;
+    // sem footer: ancora no proprio campo de digitacao, mas so dentro da conversa
+    const main = document.querySelector("#main");
+    if (!main) return null;
     const input = main.querySelector(
-      'footer div[contenteditable="true"], div[contenteditable="true"][data-tab="10"], div[contenteditable="true"][data-tab="6"], div[contenteditable="true"]'
+      'div[contenteditable="true"][data-tab="10"], div[contenteditable="true"][data-tab="6"], ' +
+      'div[contenteditable="true"][role="textbox"], div[contenteditable="true"]'
     );
     if (input) {
       const r = input.getBoundingClientRect();
       if (r.width > 40 && r.height > 8) return { left: r.left, top: r.top };
     }
+    // ultimo recurso: rodape da conversa
+    const r = main.getBoundingClientRect();
+    if (r.height > 160) return { left: r.left, top: Math.round(r.bottom - 74) };
     return null;
   }
 
@@ -309,7 +331,13 @@
       quickPlace(existing);
       return;
     }
-    if (!quickLabelText || !document.body || !quickAnchor()) return;
+    if (!quickLabelText) return;
+    if (!document.body) return;
+    if (!quickAnchor()) {
+      quickWhyIs("nenhuma conversa aberta (abra a conversa de quem respondeu).");
+      return;
+    }
+    quickWhyIs("botão visível.");
 
     const btn = document.createElement("button");
     btn.id = QUICK_ID;
@@ -368,34 +396,57 @@
   }
 
   async function quickRefresh() {
+    let label = "";
+    let offline = false;
     try {
       const res = await chrome.runtime.sendMessage({ type: "quickInfo" });
-      const label = res && res.ok ? String(res.label || "") : "";
-      if (label === quickLabelText) return;
-      quickLabelText = label;
-      const btn = document.getElementById(QUICK_ID);
-      if (!label) {
-        if (btn) btn.remove();
-        return;
+      if (!res) {
+        offline = true;
+        quickWhyIs("a extensão demorou a responder (tento de novo).");
+      } else if (res.ok === false) {
+        offline = true;
+        quickWhyIs("servidor: " + String(res.error || "sem resposta") + ".");
+      } else {
+        label = String(res.label || "");
+        if (!label) quickWhyIs("nada configurado em Responder (texto, áudio ou PDF).");
       }
-      if (btn) {
-        btn.title = label + " na conversa aberta";
-        quickText(btn, label);
-        return;
-      }
-      quickMount();
     } catch (err) {
-      /* servidor dormindo: tenta de novo no proximo ciclo */
+      offline = true;
+      quickWhyIs("sem contato com o plano de fundo da extensão.");
     }
+    // sem servidor o botao aparece mesmo assim: o clique tenta de novo
+    if (offline && !label) label = "Enviar mensagem";
+
+    if (label !== quickLabelText) {
+      quickLabelText = label;
+      const old = document.getElementById(QUICK_ID);
+      if (old) old.remove();
+    }
+    if (!quickLabelText) return;
+    const btn = document.getElementById(QUICK_ID);
+    if (btn) {
+      btn.title = quickLabelText + " na conversa aberta";
+      quickText(btn, quickLabelText);
+      return;
+    }
+    quickMount();
   }
 
   quickRefresh();
-  setInterval(quickRefresh, 60000);
-  setInterval(quickMount, 2000);
+  setInterval(quickRefresh, 20000);
+  setInterval(quickMount, 1500);
   window.addEventListener("resize", () => {
     const btn = document.getElementById(QUICK_ID);
     if (btn) quickPlace(btn);
   });
+  document.addEventListener(
+    "scroll",
+    () => {
+      const btn = document.getElementById(QUICK_ID);
+      if (btn) quickPlace(btn);
+    },
+    { capture: true, passive: true }
+  );
 
   toBackground({ type: "waHello" });
 })();
