@@ -154,7 +154,7 @@ def list_calls(ctx):
     if date_from > date_to:
         date_from, date_to = date_to, date_from
 
-    where = " AND substr(c.ended_at,1,10) BETWEEN ? AND ?"
+    where = " AND " + core.local_date("c.ended_at") + " BETWEEN ? AND ?"
     params: list = [uid, date_from, date_to]
 
     campaign = str(ctx.query.get("campaign_id") or "").strip()

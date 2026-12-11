@@ -5,7 +5,7 @@
   "cleanUrls": true,
   "functions": {
     "api/index.py": {
-      "includeFiles": "{app/**,server.py}"
+      "includeFiles": "{app/**,extension/**,assets/**,server.py,seed.py}"
     }
   },
   "rewrites": [

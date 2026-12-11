@@ -480,9 +480,12 @@ export async function render(view, ctx) {
           h("div", { class: "notice-copy" },
             h("b", null, "Nenhum WhatsApp conectado"),
             h("span", null, "Conecte um numero pela extensao do Chrome ou suba o simulador para as ligacoes sairem.")),
-          h("button", { class: "btn sm", onClick: () => { location.hash = "#/numeros"; } },
-            h("span", { html: icon("qr", 13) }), "Conectar numero")),
-      ),
+          h("div", { class: "row", style: { gap: "8px", flexWrap: "wrap" } },
+            h("button", { class: "btn sm", onClick: () => { location.hash = "#/extensao"; } },
+              h("span", { html: icon("download", 13) }), "Baixar extensao"),
+            h("button", { class: "btn ghost sm", onClick: () => { location.hash = "#/numeros"; } },
+              h("span", { html: icon("qr", 13) }), "Conectar numero")),
+        )),
     );
   }
 

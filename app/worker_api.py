@@ -78,7 +78,51 @@ def _fmt_text(text: str, contact: dict, campaign: dict | None = None) -> str:
 # ---------------------------------------------------------------------------
 # reaper: devolve jobs presos e fecha campanhas sem fila
 # ---------------------------------------------------------------------------
+def _sweep_queue(user_id: int | None = None) -> None:
+    """Limpa a fila antes de discar: avulsa com sobra, avulsa repetida, contato recente."""
+    now = core.now_iso()
+    scope = " AND user_id=?" if user_id is not None else ""
+    tail = (user_id,) if user_id is not None else ()
+    cutoff = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=2)).replace(microsecond=0).isoformat()
+
+    steps = [
+        # 1. avulsa que ja fez a chamada nao mantem nada na fila
+        (
+            "UPDATE jobs SET status='skipped', result='skipped', ended_at=?,"
+            " error='single_call_done' WHERE status='queued' AND campaign_id IN"
+            " (SELECT c.id FROM campaigns c WHERE c.single_call=1 AND EXISTS"
+            "  (SELECT 1 FROM jobs d WHERE d.campaign_id=c.id"
+            "    AND d.status IN ('done','failed')))" + scope,
+            (now, *tail),
+        ),
+        # 2. avulsa antiga com varios contatos: so o primeiro continua na fila
+        (
+            "UPDATE jobs SET status='skipped', result='skipped', ended_at=?,"
+            " error='single_call_extra' WHERE status='queued' AND campaign_id IN"
+            " (SELECT id FROM campaigns WHERE single_call=1)" + scope +
+            " AND id NOT IN (SELECT MIN(j2.id) FROM jobs j2 WHERE j2.status='queued'"
+            "   AND j2.campaign_id IN (SELECT id FROM campaigns WHERE single_call=1)"
+            "   GROUP BY j2.campaign_id)",
+            (now, *tail),
+        ),
+        # 3. contato que ja recebeu ligacao nas ultimas 2h sai da fila
+        (
+            "UPDATE jobs SET status='skipped', result='skipped', ended_at=?,"
+            " error='recent_call' WHERE status='queued' AND attempts=0"
+            " AND EXISTS (SELECT 1 FROM calls c2 WHERE c2.user_id=jobs.user_id"
+            "   AND c2.contact_id=jobs.contact_id AND c2.ended_at>=?)" + scope,
+            (now, cutoff, *tail),
+        ),
+    ]
+    for sql, params in steps:
+        try:
+            core.ex(sql, params)
+        except Exception:
+            pass
+
+
 def _finish_idle_campaigns(user_id: int | None = None) -> int:
+    _sweep_queue(user_id)
     sql = """
         SELECT c.id, c.user_id, c.name
           FROM campaigns c
@@ -126,43 +170,32 @@ def reap_stale_jobs(user_id: int | None = None) -> dict:
         params.append(user_id)
     rows = core.q(sql, params)
     now = core.now_iso()
-    requeued = 0
     failed = 0
     if rows:
         with core.tx():
             for row in rows:
                 attempts = int(row["attempts"] or 0) + 1
-                if attempts >= MAX_ATTEMPTS:
-                    core.ex(
-                        """
-                        UPDATE jobs
-                           SET status='failed', result='error', error='worker_timeout',
-                               attempts=?, ended_at=?, claimed_by=NULL
-                         WHERE id=?
-                        """,
-                        (attempts, now, row["id"]),
-                    )
-                    failed += 1
-                    core.log_event(
-                        row["user_id"],
-                        "job_timeout",
-                        "Job marcado como failed: worker nao respondeu",
-                        job_id=row["id"],
-                        campaign_id=row["campaign_id"],
-                    )
-                else:
-                    core.ex(
-                        """
-                        UPDATE jobs
-                           SET status='queued', attempts=?, claimed_by=NULL, claimed_at=NULL,
-                               started_at=NULL, error=NULL
-                         WHERE id=?
-                        """,
-                        (attempts, row["id"]),
-                    )
-                    requeued += 1
+                # nunca redisca por conta propria: sessao que morreu nao pode
+                # gerar ligacao repetida para o mesmo contato
+                core.ex(
+                    """
+                    UPDATE jobs
+                       SET status='failed', result='error', error='worker_timeout',
+                           attempts=?, ended_at=?, claimed_by=NULL
+                     WHERE id=?
+                    """,
+                    (attempts, now, row["id"]),
+                )
+                failed += 1
+                core.log_event(
+                    row["user_id"],
+                    "job_timeout",
+                    "Job encerrado: o worker parou no meio da ligacao",
+                    job_id=row["id"],
+                    campaign_id=row["campaign_id"],
+                )
     finished = _finish_idle_campaigns(user_id)
-    return {"requeued": requeued, "failed": failed, "campaigns_done": finished}
+    return {"requeued": 0, "failed": failed, "campaigns_done": finished}
 
 
 # ---------------------------------------------------------------------------
@@ -250,15 +283,16 @@ def worker_heartbeat(ctx):
                 connected_at = now
             if status in ("open", "offline"):
                 action = None
+            inbound_hook = 1 if int(item.get("inbound_hook") or 0) else 0
             core.ex(
                 """
                 UPDATE numbers
                    SET status=?, qr=?, phone=?, last_seen=?, connect_action=?, connected_at=?,
-                       wa_name=?, wa_device=?, wa_wid=?
+                       wa_name=?, wa_device=?, wa_wid=?, inbound_hook=?
                  WHERE id=? AND user_id=?
                 """,
                 (status, qr, phone, now, action, connected_at,
-                 wa_name, wa_device, wa_wid, nid, user["id"]),
+                 wa_name, wa_device, wa_wid, inbound_hook, nid, user["id"]),
             )
 
     pending = core.q(
@@ -288,6 +322,10 @@ def worker_heartbeat(ctx):
 # claim
 # ---------------------------------------------------------------------------
 def _candidates(user_id: int, number_ids: list[int]) -> list[dict]:
+    # ninguem e discado duas vezes em 2h por campanhas diferentes
+    recent_cutoff = (
+        _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=2)
+    ).replace(microsecond=0).isoformat()
     sql = """
         SELECT j.id, j.number_id, j.chat_id, j.attempts,
                c.id AS c_id, c.name AS c_name, c.kind AS c_kind, c.ring_ms AS c_ring_ms,
@@ -301,8 +339,16 @@ def _candidates(user_id: int, number_ids: list[int]) -> list[dict]:
           JOIN contacts ct ON ct.id = j.contact_id
           LEFT JOIN audios a ON a.id = c.audio_id
          WHERE j.user_id=? AND j.status='queued' AND c.status='running'
+           AND (
+             j.attempts > 0
+             OR NOT EXISTS (
+                 SELECT 1 FROM calls c2
+                  WHERE c2.user_id=j.user_id AND c2.contact_id=j.contact_id
+                    AND c2.ended_at >= ?
+             )
+           )
     """
-    params: list = [user_id]
+    params: list = [user_id, recent_cutoff]
     if number_ids:
         marks = ",".join(["?"] * len(number_ids))
         sql += f" AND (j.number_id IS NULL OR j.number_id IN ({marks}))"
@@ -335,7 +381,8 @@ def _under_cap(campaign_id: int, cap) -> bool:
     used = int(
         (
             core.q1(
-                "SELECT COUNT(*) AS n FROM calls WHERE campaign_id=? AND substr(ended_at,1,10)=?",
+                "SELECT COUNT(*) AS n FROM calls WHERE campaign_id=? AND "
+                + core.local_date("ended_at") + "=?",
                 (campaign_id, core.today()),
             )
             or {}
@@ -474,7 +521,10 @@ def job_result(ctx):
         result = "error" if body.get("error") else "answered"
     attempts = int(job["attempts"] or 0)
 
-    if bool(body.get("requeue")) and result in ("no_answer", "busy") and attempts < MAX_ATTEMPTS:
+    if bool(body.get("requeue")) and result in ("no_answer", "busy") \
+            and attempts < MAX_ATTEMPTS \
+            and not int(campaign.get("single_call") or 0) \
+            and int(campaign.get("retry_no_answer") or 0):
         with core.tx():
             core.ex(
                 """
@@ -567,6 +617,19 @@ def job_result(ctx):
             core.ex(
                 "UPDATE contacts SET last_result=?, last_called=? WHERE id=?",
                 (result, now, job["contact_id"]),
+            )
+
+        # ligacao avulsa: uma chamada e a campanha fecha, sem sobras na fila
+        if int(campaign.get("single_call") or 0):
+            core.ex(
+                "UPDATE jobs SET status='skipped', result='skipped', ended_at=?,"
+                " error='single_call_done' WHERE campaign_id=? AND status IN ('queued','running')"
+                " AND id<>?",
+                (now, job["campaign_id"], job["id"]),
+            )
+            core.ex(
+                "UPDATE campaigns SET status='done', finished_at=? WHERE id=? AND user_id=?",
+                (now, job["campaign_id"], user["id"]),
             )
 
         # nao atendidos seguem para a campanha de remarketing, se configurada

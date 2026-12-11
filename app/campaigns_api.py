@@ -41,6 +41,7 @@ EDITABLE = (
     "post_rules",
     "remarketing_campaign_id",
     "single_call",
+    "single_contact_id",
 )
 DEFAULTS = {
     "name": "",
@@ -60,6 +61,7 @@ DEFAULTS = {
     "post_rules": {},
     "remarketing_campaign_id": None,
     "single_call": 0,
+    "single_contact_id": None,
 }
 
 CAMPAIGN_SELECT = """
@@ -204,6 +206,20 @@ def _prepare(body: dict, user_id: int, existing: dict | None = None) -> dict:
         if existing and int(existing.get("id") or 0) == remarketing_id:
             _bad("Uma campanha nao pode enviar os nao atendidos para ela mesma", "invalid_remarketing")
 
+    single_call = 1 if _as_int(base.get("single_call"), 0) else 0
+    single_contact = _as_int(base.get("single_contact_id")) or None
+    if single_contact:
+        _require_owner("contacts", single_contact, user_id, "Contato da ligacao")
+    if single_call and not single_contact:
+        # sessoes antigas nao mandam o contato: usa o ultimo da lista
+        last = core.q1(
+            "SELECT id FROM contacts WHERE user_id=? AND list_id=? ORDER BY id DESC LIMIT 1",
+            (user_id, list_id),
+        )
+        single_contact = int(last["id"]) if last else None
+    if single_call:
+        retry = 0
+
     rules = base.get("post_rules") or {}
     if not isinstance(rules, dict):
         _bad("As regras de mensagem devem ser um objeto", "invalid_post_rules")
@@ -230,7 +246,8 @@ def _prepare(body: dict, user_id: int, existing: dict | None = None) -> dict:
         "record_audio": record_audio,
         "post_rules": clean_rules,
         "remarketing_campaign_id": remarketing_id,
-        "single_call": 1 if _as_int(base.get("single_call"), 0) else 0,
+        "single_call": single_call,
+        "single_contact_id": single_contact if single_call else None,
     }
 
 
@@ -286,6 +303,7 @@ def _public(row: dict, stats: dict | None = None) -> dict:
         "remarketing_campaign_id": row.get("remarketing_campaign_id"),
         "remarketing_name": row.get("remarketing_name"),
         "single_call": int(row.get("single_call") or 0),
+        "single_contact_id": row.get("single_contact_id"),
         "created_at": row["created_at"],
         "started_at": row["started_at"],
         "finished_at": row["finished_at"],
@@ -356,8 +374,9 @@ def create_campaign(ctx):
         INSERT INTO campaigns(user_id, name, kind, list_id, audio_id, number_id,
                               ring_ms, interval_min, interval_max, window_start,
                               window_end, days, daily_cap, retry_no_answer, record_audio,
-                              status, post_rules, remarketing_campaign_id, single_call, created_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'draft',?,?,?,?)
+                              status, post_rules, remarketing_campaign_id, single_call,
+                              single_contact_id, created_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'draft',?,?,?,?,?)
         """,
         (
             ctx.user_id, data["name"], data["kind"], data["list_id"], data["audio_id"],
@@ -365,7 +384,7 @@ def create_campaign(ctx):
             data["window_start"], data["window_end"], json.dumps(data["days"]),
             data["daily_cap"], data["retry_no_answer"], data["record_audio"],
             json.dumps(data["post_rules"], ensure_ascii=False),
-            data["remarketing_campaign_id"], data["single_call"], now,
+            data["remarketing_campaign_id"], data["single_call"], data["single_contact_id"], now,
         ),
     )
 
@@ -468,7 +487,7 @@ def update_campaign(ctx):
            SET name=?, kind=?, list_id=?, audio_id=?, number_id=?, ring_ms=?,
                interval_min=?, interval_max=?, window_start=?, window_end=?,
                days=?, daily_cap=?, retry_no_answer=?, record_audio=?, post_rules=?,
-               remarketing_campaign_id=?, single_call=?
+               remarketing_campaign_id=?, single_call=?, single_contact_id=?
          WHERE id=? AND user_id=?
         """,
         (
@@ -477,7 +496,7 @@ def update_campaign(ctx):
             data["window_end"], json.dumps(data["days"]), data["daily_cap"],
             data["retry_no_answer"], data["record_audio"],
             json.dumps(data["post_rules"], ensure_ascii=False),
-            data["remarketing_campaign_id"], data["single_call"],
+            data["remarketing_campaign_id"], data["single_call"], data["single_contact_id"],
             cid, ctx.user_id,
         ),
     )
@@ -519,10 +538,33 @@ def start_campaign(ctx):
         if not materialized:
             if not camp["list_id"]:
                 raise core.HttpError(400, "A campanha nao tem lista de contatos", "invalid_list_id")
-            contacts = core.q(
-                "SELECT id FROM contacts WHERE user_id=? AND list_id=? ORDER BY id",
-                (ctx.user_id, camp["list_id"]),
-            )
+            if int(camp.get("single_call") or 0):
+                # ligacao avulsa disca UM contato, nunca a lista "Avulsos" inteira
+                target_id = camp.get("single_contact_id")
+                if target_id:
+                    contacts = core.q(
+                        "SELECT id FROM contacts WHERE user_id=? AND id=?",
+                        (ctx.user_id, int(target_id)),
+                    )
+                else:
+                    contacts = core.q(
+                        "SELECT id FROM contacts WHERE user_id=? AND list_id=?"
+                        " ORDER BY id DESC LIMIT 1",
+                        (ctx.user_id, camp["list_id"]),
+                    )
+                # a mesma pessoa nao pode estar em duas avulsas ao mesmo tempo
+                core.ex(
+                    "UPDATE jobs SET status='skipped', result='skipped', ended_at=?,"
+                    " error='single_call_replaced' WHERE user_id=? AND status='queued'"
+                    " AND campaign_id IN (SELECT id FROM campaigns WHERE user_id=?"
+                    "   AND single_call=1 AND id<>?)",
+                    (now, ctx.user_id, ctx.user_id, cid),
+                )
+            else:
+                contacts = core.q(
+                    "SELECT id FROM contacts WHERE user_id=? AND list_id=? ORDER BY id",
+                    (ctx.user_id, camp["list_id"]),
+                )
             if not contacts:
                 raise core.HttpError(400, "A lista escolhida nao tem contatos", "empty_list")
             for position, contact in enumerate(contacts, 1):

@@ -578,7 +578,8 @@ async function heartbeat(wa) {
         name: st.name,
         device: st.device,
         wid: st.wid,
-        error: st.error
+        error: st.error,
+        inbound_hook: st.inboundHook ? 1 : 0
       }
     ]
   };
@@ -767,6 +768,26 @@ async function fetchAudioDataUrl(audio) {
  * ------------------------------------------------------------------ */
 
 const AUTO_REPLY_INFLIGHT = new Set();
+const AUTO_REPLY_SKIP_AT = new Map();
+
+const REASON_TEXT = {
+  disabled: "Resposta automatica desligada no painel.",
+  group: "Mensagem de grupo: nao responde.",
+  unknown_contact: "Contato fora da base: nao responde.",
+  not_called: "Contato nao foi chamado por voce: nao responde.",
+  duplicate: "Mensagem repetida do mesmo contato: ja respondeu.",
+  recent: "Ja respondeu este contato dentro do intervalo.",
+  empty: "Sem mensagem, audio ou PDF configurado."
+};
+
+async function noteInboundSkip(chatId, reason, text) {
+  const key = chatId + "|" + reason;
+  const now = Date.now();
+  if (now - (AUTO_REPLY_SKIP_AT.get(key) || 0) < 5 * 60 * 1000) return;
+  AUTO_REPLY_SKIP_AT.set(key, now);
+  if (AUTO_REPLY_SKIP_AT.size > 120) AUTO_REPLY_SKIP_AT.clear();
+  await addLog("Nao respondeu " + chatId.split("@")[0] + ": " + text, "warn");
+}
 
 async function handleInbound(payload) {
   const chatId = String((payload && payload.chatId) || "");
@@ -781,7 +802,12 @@ async function handleInbound(payload) {
       phone: (payload && payload.phone) || ""
     });
     const reply = res && res.reply;
-    if (!reply) return { ok: true, replied: false, reason: (res && res.reason) || "no_reply" };
+    if (!reply) {
+      const reason = (res && res.reason) || "no_reply";
+      const why = REASON_TEXT[reason];
+      if (why) await noteInboundSkip(chatId, reason, why);
+      return { ok: true, replied: false, reason: reason };
+    }
     logId = reply.log_id || null;
 
     const tab = await findWaTab();

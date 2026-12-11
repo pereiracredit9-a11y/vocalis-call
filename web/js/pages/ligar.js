@@ -327,6 +327,7 @@ export async function render(view, ctx) {
           retry_no_answer: 0,
           post_rules: {},
           single_call: 1,
+          single_contact_id: contactId,
         });
         const campaign = res.campaign || res;
         if (!campaign || !campaign.id) throw new Error("A campanha nao foi criada.");

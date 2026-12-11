@@ -96,8 +96,30 @@ def now_iso() -> str:
     return _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat()
 
 
+def tz_offset_hours() -> float:
+    """Fuso do painel. O host pode estar em UTC (Vercel), o cliente nao."""
+    try:
+        return float(os.environ.get("LIGZAP_TZ_OFFSET") or -3)
+    except Exception:
+        return -3.0
+
+
+def tz_modifier() -> str:
+    hours = tz_offset_hours()
+    return f"{hours:+g} hours"
+
+
+def local_date(column: str) -> str:
+    """Expressao SQLite da data local para uma coluna de timestamp ISO."""
+    return f"date({column}, '{tz_modifier()}')"
+
+
 def today() -> str:
-    return _dt.datetime.now(_dt.timezone.utc).date().isoformat()
+    # data local: as ligacoes da noite (21h em Brasilia) caem no dia certo,
+    # mesmo quando o servidor roda em UTC
+    return (
+        _dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(hours=tz_offset_hours())
+    ).date().isoformat()
 
 
 def db() -> sqlite3.Connection:
@@ -234,6 +256,7 @@ CREATE TABLE IF NOT EXISTS campaigns(
   post_rules TEXT NOT NULL DEFAULT '{}',
   remarketing_campaign_id INTEGER,
   single_call INTEGER NOT NULL DEFAULT 0,
+  single_contact_id INTEGER,
   created_at TEXT NOT NULL,
   started_at TEXT,
   finished_at TEXT
@@ -357,6 +380,10 @@ MIGRATIONS = [
     ("campaigns", "remarketing_campaign_id", "INTEGER"),
     # ligacao avulsa (discagem unica) x campanha em lote
     ("campaigns", "single_call", "INTEGER NOT NULL DEFAULT 0"),
+    # gancho de mensagens armado na aba do WhatsApp (diagnostico no painel)
+    ("numbers", "inbound_hook", "INTEGER NOT NULL DEFAULT 0"),
+    # contato unico da ligacao avulsa: evita discar a lista "Avulsos" inteira
+    ("campaigns", "single_contact_id", "INTEGER"),
     # estado de cada resposta automatica (pending/sent/failed)
     ("auto_reply_log", "status", "TEXT NOT NULL DEFAULT 'sent'"),
     ("auto_reply_log", "error", "TEXT NOT NULL DEFAULT ''"),

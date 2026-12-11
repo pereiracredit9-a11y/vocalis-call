@@ -10,7 +10,7 @@
    ========================================================================= */
 
 (() => {
-  const API_DEFAULT = "http://127.0.0.1:8787";
+  const API_DEFAULT = (window.VOCALIS_SERVER || "").trim().replace(/\/$/, "") || "http://127.0.0.1:8787";
   const POLL_MS = 1500;
   const LS_FORM = "vocalis.form";
 
@@ -1291,7 +1291,7 @@
     D.status.textContent = "Preparando a ligação…";
     try {
       const listId = await ensureList();
-      await ensureContact(listId, D.nameInput.value.trim(), digits);
+      const contactId = await ensureContact(listId, D.nameInput.value.trim(), digits);
       const campaign = await api("POST", "/api/app/campaigns", {
         name: "Avulsa · " + (D.nameInput.value.trim() || fmtPhone(digits)),
         kind: dial.kind,
@@ -1308,7 +1308,8 @@
         retry_no_answer: 0,
         record_audio: settings.record === false ? 0 : 1,
         post_rules: {},
-        single_call: 1
+        single_call: 1,
+        single_contact_id: contactId
       });
       const id = campaign && campaign.campaign && campaign.campaign.id;
       if (!id) throw new Error("A campanha não foi criada.");

@@ -34,6 +34,7 @@ API_MODULES = [
     "campaigns_api",
     "worker_api",
     "autoreply_api",
+    "extension_api",
     "reports_api",
     "calls_api",
 ]

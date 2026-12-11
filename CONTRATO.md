@@ -114,6 +114,8 @@ POST   /api/internal/worker/inbound {chat_id,phone} -> {reply:{log_id,contact_id
                                                     ou {reply:null,reason}
 POST   /api/internal/worker/inbound-result {log_id,ok,error} -> {ok,status}
 POST   /api/app/autoreply/test {phone|chat_id} -> {would_reply,reason,message,contact,called}
+GET    /api/app/extension/info -> {version,server_url,download_url,persistent_disk,numbers:[...]}
+GET    /api/app/extension/download -> application/zip (config.js com o endereco do painel)
 ```
 `inbound` e chamado pela extensao quando chega mensagem (fora de grupo). So responde contato
 conhecido que ja teve ligacao (`only_called`), respeita 90 s de deduplicacao, o intervalo

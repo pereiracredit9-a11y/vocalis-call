@@ -13,6 +13,7 @@ const ROUTES = [
   { path: "/audios", label: "Audios", icon: "waveform", group: "Base", title: "Audios", sub: "Arquivos e vozes geradas por IA" },
   { path: "/crm", label: "CRM", icon: "inbox", group: "Analise", title: "CRM", sub: "Cada contato e o ultimo resultado da ligacao" },
   { path: "/relatorios", label: "Relatorios", icon: "chart", group: "Analise", title: "Relatorios", sub: "Resultado por campanha, dia e horario" },
+  { path: "/extensao", label: "Extensao", icon: "download", group: "Sistema", title: "Extensao", sub: "Baixe e conecte o WhatsApp que disca" },
   { path: "/conta", label: "Conta", icon: "gear", group: "Sistema", title: "Conta", sub: "Plano, consumo e chaves" },
 ];
 
@@ -26,6 +27,7 @@ const LOADERS = {
   "/audios": () => import("./pages/audios.js"),
   "/crm": () => import("./pages/crm.js"),
   "/relatorios": () => import("./pages/relatorios.js"),
+  "/extensao": () => import("./pages/extensao.js"),
   "/conta": () => import("./pages/conta.js"),
 };
 

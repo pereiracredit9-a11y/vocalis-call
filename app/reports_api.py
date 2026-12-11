@@ -137,15 +137,15 @@ def dashboard_summary(ctx):
     answered_case = _answered_case()
     # calls e jobs: a mesma ligacao pode estar registrada nos dois lugares
     kpi_row = core.q1(
-        """
+        f"""
         WITH base AS (
             SELECT c.id, c.result, c.ring_ms
               FROM calls c
-             WHERE c.user_id=? AND date(c.ended_at,'localtime')=?
+             WHERE c.user_id=? AND {core.local_date("c.ended_at")}=?
             UNION ALL
             SELECT j.id, j.result, j.ring_ms
               FROM jobs j
-             WHERE j.user_id=? AND j.status='done' AND date(j.ended_at,'localtime')=?
+             WHERE j.user_id=? AND j.status='done' AND {core.local_date("j.ended_at")}=?
                AND NOT EXISTS (SELECT 1 FROM calls c2 WHERE c2.job_id=j.id AND c2.user_id=j.user_id)
         )
         SELECT COUNT(*) AS calls,
@@ -164,7 +164,7 @@ def dashboard_summary(ctx):
         " COALESCE(SUM(CASE WHEN status='done' THEN 1 ELSE 0 END),0) AS done,"
         " COALESCE(SUM(CASE WHEN status IN ('skipped','failed') THEN 1 ELSE 0 END),0) AS missed"
         " FROM jobs WHERE user_id=?"
-        " AND (date(created_at,'localtime')=? OR date(ended_at,'localtime')=?)",
+        f" AND ({core.local_date('created_at')}=? OR {core.local_date('ended_at')}=?)",
         (uid, today, today),
     ) or {}
     pending_row = core.q1(
@@ -211,9 +211,9 @@ def dashboard_summary(ctx):
         _dt.date.fromisoformat(today) - _dt.timedelta(days=13)
     ).isoformat()
     grouped = core.q(
-        "SELECT date(ended_at,'localtime') AS day, COUNT(*) AS calls,"
+        f"SELECT {core.local_date('ended_at')} AS day, COUNT(*) AS calls,"
         f" COALESCE(SUM({answered_case}),0) AS answered "
-        "FROM calls WHERE user_id=? AND date(ended_at,'localtime')>=? "
+        f"FROM calls WHERE user_id=? AND {core.local_date('ended_at')}>=? "
         "GROUP BY day ORDER BY day",
         (uid, first_day),
     )
@@ -247,7 +247,7 @@ def dashboard_summary(ctx):
 
     result_rows = core.q(
         "SELECT COALESCE(result,'') AS result, COUNT(*) AS n FROM calls"
-        " WHERE user_id=? AND date(ended_at,'localtime')=?"
+        " WHERE user_id=? AND " + core.local_date("ended_at") + "=?"
         " GROUP BY COALESCE(result,'') ORDER BY n DESC",
         (uid, today),
     )
@@ -358,7 +358,7 @@ def reports(ctx):
             raise core.HttpError(400, "campanha invalida", "bad_campaign")
         campaign_id = int(raw_campaign)
 
-    where = "user_id=? AND substr(ended_at,1,10) BETWEEN ? AND ?"
+    where = "user_id=? AND " + core.local_date("ended_at") + " BETWEEN ? AND ?"
     params: list = [uid, date_from, date_to]
     if campaign_id is not None:
         where += " AND campaign_id=?"
@@ -399,7 +399,7 @@ def reports(ctx):
 
     # por dia, preenchendo zeros
     day_rows = core.q(
-        "SELECT substr(ended_at,1,10) AS day, COUNT(*) AS calls,"
+        f"SELECT {core.local_date('ended_at')} AS day, COUNT(*) AS calls,"
         f" COALESCE(SUM({answered_case}),0) AS answered "
         f"FROM calls WHERE {where} GROUP BY day ORDER BY day",
         params,
@@ -428,7 +428,7 @@ def reports(ctx):
         "SELECT cp.id, cp.name, COUNT(*) AS calls,"
         f" COALESCE(SUM({answered_case.replace('result', 'c.result')}),0) AS answered "
         "FROM calls c JOIN campaigns cp ON cp.id=c.campaign_id "
-        f"WHERE c.user_id=? AND substr(c.ended_at,1,10) BETWEEN ? AND ?"
+        f"WHERE c.user_id=? AND {core.local_date('c.ended_at')} BETWEEN ? AND ?"
         + (" AND c.campaign_id=?" if campaign_id is not None else "")
         + " GROUP BY cp.id ORDER BY calls DESC, cp.id DESC",
         params,
@@ -442,7 +442,8 @@ def reports(ctx):
 
     # por hora (0..23), preenchendo zeros
     hour_rows = core.q(
-        "SELECT CAST(substr(ended_at,12,2) AS INTEGER) AS hour, COUNT(*) AS calls "
+        f"SELECT CAST(strftime('%H', ended_at, '{core.tz_modifier()}') AS INTEGER) AS hour,"
+        " COUNT(*) AS calls "
         f"FROM calls WHERE {where} GROUP BY hour ORDER BY hour",
         params,
     )

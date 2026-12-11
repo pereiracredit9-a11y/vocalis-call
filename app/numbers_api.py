@@ -28,10 +28,11 @@ def number_public(row: dict) -> dict:
 
 
 def _calls_today(user_id: int, number_id: int) -> int:
-    """Jobs encerrados com sucesso neste numero na data de hoje (UTC)."""
+    """Jobs encerrados com sucesso neste numero na data local de hoje."""
     row = core.q1(
         "SELECT COUNT(*) AS c FROM jobs"
-        " WHERE user_id=? AND number_id=? AND status='done' AND substr(ended_at,1,10)=?",
+        " WHERE user_id=? AND number_id=? AND status='done' AND "
+        + core.local_date("ended_at") + "=?",
         (user_id, number_id, core.today()),
     )
     return int(row["c"]) if row else 0
@@ -55,7 +56,7 @@ def numbers_list(ctx):
     counts: dict[int, int] = {}
     for item in core.q(
         "SELECT number_id, COUNT(*) AS c FROM jobs"
-        " WHERE user_id=? AND status='done' AND substr(ended_at,1,10)=?"
+        " WHERE user_id=? AND status='done' AND " + core.local_date("ended_at") + "=?"
         " GROUP BY number_id",
         (user_id, core.today()),
     ):
