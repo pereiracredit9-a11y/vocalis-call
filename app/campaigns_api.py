@@ -603,6 +603,24 @@ def start_campaign(ctx):
             """,
             (now, cid, ctx.user_id),
         )
+        # reiniciar devolve para a fila o que ficou para tras: avulsa sempre
+        # disca de novo o mesmo contato; campanha em lote retoma os pulados
+        reset = (
+            "UPDATE jobs SET status='queued', result=NULL, error=NULL, started_at=NULL,"
+            " ended_at=NULL, claimed_by=NULL, claimed_at=NULL, attempts=0,"
+            " ring_ms=0, listened_ms=0, audio_ms=0"
+        )
+        if int(camp.get("single_call") or 0):
+            core.ex(
+                reset + " WHERE campaign_id=? AND user_id=?"
+                " AND status IN ('done','skipped','failed')",
+                (cid, ctx.user_id),
+            )
+        else:
+            core.ex(
+                reset + " WHERE campaign_id=? AND user_id=? AND status='skipped'",
+                (cid, ctx.user_id),
+            )
     stats = _stats(cid)
     core.log_event(
         ctx.user_id,

@@ -130,13 +130,13 @@ export async function render(view, ctx) {
 
   function confirmStop(campaign) {
     modal({
-      title: "Parar campanha",
+      title: "Cancelar campanha",
       sub: campaign.name,
       body: h("p", { class: "muted", style: { margin: 0 } },
-        "Os contatos que ainda estao na fila serao marcados como pulados. As ligacoes em andamento terminam normalmente."),
+        "Os contatos que ainda estao na fila serao marcados como pulados e a campanha encerra. As ligacoes em andamento terminam normalmente. A fila nao e apagada: da para reiniciar depois."),
       actions: [
-        { label: "Cancelar", kind: "ghost" },
-        { label: "Parar agora", kind: "danger", onClick: () => act(campaign, "stop", "Campanha encerrada") },
+        { label: "Voltar", kind: "ghost" },
+        { label: "Cancelar agora", kind: "danger", onClick: () => act(campaign, "stop", "Campanha cancelada") },
       ],
     });
   }
@@ -188,7 +188,7 @@ export async function render(view, ctx) {
     }
     if (campaign.status !== "done") {
       items.push(h("button", { class: "btn danger sm", onClick: () => confirmStop(campaign) },
-        h("span", { html: icon("stop", 14) }), "Parar"));
+        h("span", { html: icon("stop", 14) }), "Cancelar"));
     }
     items.push(h("button", { class: "btn ghost sm", onClick: () => openForm(campaign) }, "Editar"));
     items.push(h("button", { class: "btn ghost sm", onClick: () => openDetail(campaign.id) }, "Detalhes"));
