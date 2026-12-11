@@ -640,6 +640,13 @@ MIGRATIONS = [
     ("campaigns", "interval_sec", "INTEGER NOT NULL DEFAULT 0"),
     # foto de perfil do contato, baixada da pagina do WhatsApp Web pela extensao
     ("contacts", "photo_url", "TEXT NOT NULL DEFAULT ''"),
+    # quebra de ritmo: pausa a cada N ligacoes (burst_size=0 desliga)
+    ("campaigns", "burst_size", "INTEGER NOT NULL DEFAULT 0"),
+    ("campaigns", "burst_pause_sec", "INTEGER NOT NULL DEFAULT 0"),
+    ("campaigns", "burst_count", "INTEGER NOT NULL DEFAULT 0"),
+    ("campaigns", "burst_until", "TEXT"),
+    # rodizio de audios: JSON com ids, ex: [26, 23]
+    ("campaigns", "audio_ids", "TEXT"),
 ]
 
 

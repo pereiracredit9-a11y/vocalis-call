@@ -1728,6 +1728,7 @@ textarea.input { min-height: 110px; }
   border-radius: 14px; border: 1px dashed var(--line);
   font-size: 11px; color: var(--text-3); text-align: center;
 }
+.phone-idle.burst { color: var(--warn); border-color: rgba(245, 181, 68, .32); }
 .phone-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .phone-stats > div {
   display: grid; gap: 1px; padding: 7px 8px; border-radius: 12px;

@@ -1131,6 +1131,8 @@ export async function render(view, ctx) {
     phoneQueued.textContent = fmt.num(queued);
 
     const cur = mirror.current;
+    const burstInfo = mirror.burst || {};
+    const burstLeft = n(burstInfo.left_seconds);
     if (cur) {
       const contact = cur.contact || {};
       const label = cleanName(contact.name) || fmt.phone(contact.phone) || "contato";
@@ -1146,6 +1148,10 @@ export async function render(view, ctx) {
             h("b", { class: "truncate" }, label),
             h("span", null, cur.answered ? "tocando o audio" : "chamando")),
           timer));
+    } else if (campaign && campaign.status === "running" && burstLeft > 0) {
+      timers.delete("mirror");
+      phoneCallHost.replaceChildren(h("div", { class: "phone-idle burst" },
+        `pausa de ritmo · ${Math.floor(burstLeft / 60)}:${String(Math.round(burstLeft % 60)).padStart(2, "0")}`));
     } else if (campaign && campaign.status === "running") {
       timers.delete("mirror");
       phoneCallHost.replaceChildren(h("div", { class: "phone-idle" }, "aguardando o proximo contato"));
@@ -1170,7 +1176,8 @@ export async function render(view, ctx) {
       etaRow("campanha toda", queued > 0 ? etaText(queued * cycle) : "concluída"),
       pace
         ? h("small", { class: "phone-pace" },
-            `${fmt.num(queued)} na fila${running ? "" : " · parada"} · ~${fmt.num(pace)} ligações/h`)
+            `${fmt.num(queued)} na fila${running ? "" : " · parada"} · ~${fmt.num(pace)} ligações/h` +
+            (n(burstInfo.size) ? ` · ${fmt.num(burstInfo.size)} por bloco` : ""))
         : null,
     ].filter(Boolean));
 

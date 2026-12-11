@@ -431,13 +431,16 @@ def _candidates(user_id: int, number_ids: list[int]) -> list[dict]:
         _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=2)
     ).replace(microsecond=0).isoformat()
     sql = """
-        SELECT j.id, j.number_id, j.chat_id, j.attempts,
+        SELECT j.id, j.number_id, j.chat_id, j.attempts, j.position,
                c.id AS c_id, c.name AS c_name, c.kind AS c_kind, c.ring_ms AS c_ring_ms,
                c.post_rules AS c_rules, c.audio_id AS c_audio_id, c.days AS c_days,
                c.interval_sec AS c_interval_sec,
                c.window_start AS c_window_start, c.window_end AS c_window_end,
                c.daily_cap AS c_daily_cap, c.record_audio AS c_record_audio,
                c.single_call AS c_single_call,
+               c.burst_size AS c_burst_size, c.burst_pause_sec AS c_burst_pause,
+               c.burst_count AS c_burst_count, c.burst_until AS c_burst_until,
+               c.audio_ids AS c_audio_ids,
                ct.name AS ct_name, ct.phone AS ct_phone, ct.vars AS ct_vars,
                ct.photo_url AS ct_photo,
                a.duration_ms AS audio_duration
@@ -506,6 +509,45 @@ def _gap_wait_ms(camp: dict) -> int:
         return 0
     rest = gap - elapsed
     return int(rest * 1000) if rest > 0 else 0
+
+
+def _burst_wait_ms(camp: dict) -> int:
+    """Quebra de ritmo: quanto falta da pausa depois de N ligacoes.
+
+    burst_size=0 desliga. Quando a pausa vence, zera o contador e libera.
+    """
+    if _as_int(camp.get("c_burst_size")) <= 0:
+        return 0
+    raw = str(camp.get("c_burst_until") or "").strip()
+    if not raw:
+        return 0
+    try:
+        until = _dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if until.tzinfo is None:
+            until = until.replace(tzinfo=_dt.timezone.utc)
+    except Exception:
+        return 0
+    left = (until - _dt.datetime.now(_dt.timezone.utc)).total_seconds()
+    if left <= 0:
+        core.ex(
+            "UPDATE campaigns SET burst_until=NULL, burst_count=0 WHERE id=?",
+            (camp["c_id"],),
+        )
+        return 0
+    return int(left * 1000)
+
+
+def _pick_audio(camp: dict) -> int:
+    """Rodizio: escolhe o audio pela posicao do job na fila."""
+    default = _as_int(camp.get("c_audio_id"))
+    ids = [i for i in (_as_int(x) for x in _loads(camp.get("c_audio_ids"), [])) if i > 0]
+    if len(ids) < 2:
+        return default
+    try:
+        position = max(1, int(camp.get("position") or 1))
+    except Exception:
+        position = 1
+    return ids[(position - 1) % len(ids)]
 
 
 def _under_cap(campaign_id: int, cap) -> bool:
@@ -630,6 +672,12 @@ def worker_claim(ctx):
                     gated.add(int(row["c_id"]))
                     wait_ms = max(wait_ms, min(gap_left, 60000))
                     continue
+                # quebra de ritmo: a cada N ligacoes a campanha descansa
+                burst_left = _burst_wait_ms(row)
+                if burst_left > 0:
+                    gated.add(int(row["c_id"]))
+                    wait_ms = max(wait_ms, min(burst_left, 60000))
+                    continue
             choice = row
             break
         if not choice:
@@ -654,7 +702,11 @@ def worker_claim(ctx):
         proto = "http"
     host = ctx.headers.get("host") or ""
     base = f"{proto}://{host}" if host else ""
-    audio_id = choice["c_audio_id"]
+    audio_id = _pick_audio(choice)
+    audio_ms = int(choice["audio_duration"] or 0)
+    if audio_id and audio_id != _as_int(choice["c_audio_id"]):
+        picked = core.q1("SELECT duration_ms FROM audios WHERE id=?", (audio_id,)) or {}
+        audio_ms = int(picked.get("duration_ms") or 0) or audio_ms
     audio_url = f"{base}/api/app/audios/{audio_id}/file" if audio_id else None
     contact = {
         "name": choice["ct_name"] or "",
@@ -680,7 +732,7 @@ def worker_claim(ctx):
         "queue": _queue_info(int(choice["c_id"]), int(choice["id"])),
         "audio": {
             "url": audio_url,
-            "duration_ms": int(choice["audio_duration"] or 0),
+            "duration_ms": audio_ms,
         },
         "post_rules": _loads(choice["c_rules"], {}),
     }
@@ -923,6 +975,31 @@ def job_result(ctx):
                 """,
                 (user["id"], job["id"], target, text, now),
             )
+
+        # quebra de ritmo: conta a ligacao e, ao chegar no limite, marca a pausa
+        burst_size = _as_int(campaign.get("burst_size"))
+        if burst_size > 0:
+            used = _as_int(campaign.get("burst_count")) + 1
+            if used >= burst_size:
+                pause = max(60, _as_int(campaign.get("burst_pause_sec")) or 300)
+                until = (
+                    _dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(seconds=pause)
+                ).replace(microsecond=0).isoformat()
+                core.ex(
+                    "UPDATE campaigns SET burst_count=0, burst_until=? WHERE id=?",
+                    (until, job["campaign_id"]),
+                )
+                core.log_event(
+                    user["id"],
+                    "burst_pause",
+                    f"Pausa de ritmo: {burst_size} ligacoes feitas, {pause // 60} min de descanso",
+                    campaign_id=job["campaign_id"],
+                )
+            else:
+                core.ex(
+                    "UPDATE campaigns SET burst_count=? WHERE id=?",
+                    (used, job["campaign_id"]),
+                )
 
     core.log_event(
         user["id"],

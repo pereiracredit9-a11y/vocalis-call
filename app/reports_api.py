@@ -468,7 +468,8 @@ def dashboard_mirror(ctx):
     ) or {}
 
     campaign = core.q1(
-        "SELECT id, name, status, audio_id, interval_sec, ring_ms"
+        "SELECT id, name, status, audio_id, interval_sec, ring_ms,"
+        " burst_size, burst_pause_sec, burst_count, burst_until"
         " FROM campaigns WHERE user_id=?"
         " ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'paused' THEN 1"
         " WHEN 'draft' THEN 2 ELSE 3 END, id DESC LIMIT 1",
@@ -501,6 +502,7 @@ def dashboard_mirror(ctx):
         "eta_seconds": None,
         "eta_100_seconds": None,
         "to_hundred": None,
+        "burst": {"size": 0, "pause_seconds": 0, "left_seconds": 0, "count": 0},
         "current": None,
         "next": None,
         "recent": [],
@@ -538,10 +540,33 @@ def dashboard_mirror(ctx):
         avg_seconds = int(round(_int(campaign.get("ring_ms")) / 1000.0)) or 25
     interval_seconds = _int(campaign.get("interval_sec"))
     cycle_seconds = interval_seconds + avg_seconds
-    eta = queued * cycle_seconds if queued else None
+    burst_size = _int(campaign.get("burst_size"))
+    burst_pause = _int(campaign.get("burst_pause_sec"))
+    if burst_size <= 0:
+        burst_pause = 0
+
+    def with_breaks(count: int) -> int:
+        """Ligacoes x ciclo + as pausas de ritmo no meio do caminho."""
+        total = count * cycle_seconds
+        if burst_size > 0 and burst_pause > 0 and count:
+            total += (count // burst_size) * burst_pause
+        return total
+
+    eta = with_breaks(queued) if queued else None
     # quanto falta para o 100o contato: 100 menos os ja concluidos
     to_hundred = max(0, 100 - done)
-    eta_100 = to_hundred * cycle_seconds if to_hundred else 0
+    eta_100 = with_breaks(to_hundred) if to_hundred else 0
+
+    burst_left = 0
+    until_raw = str(campaign.get("burst_until") or "").strip()
+    if until_raw:
+        try:
+            until = _dt.datetime.fromisoformat(until_raw.replace("Z", "+00:00"))
+            if until.tzinfo is None:
+                until = until.replace(tzinfo=_dt.timezone.utc)
+            burst_left = max(0, int((until - _dt.datetime.now(_dt.timezone.utc)).total_seconds()))
+        except Exception:
+            burst_left = 0
 
     current_row = core.q1(
         "SELECT j.id AS job_id, j.started_at, j.listened_ms, j.audio_ms,"
@@ -604,6 +629,12 @@ def dashboard_mirror(ctx):
         "eta_seconds": eta,
         "eta_100_seconds": eta_100,
         "to_hundred": to_hundred,
+        "burst": {
+            "size": burst_size,
+            "pause_seconds": burst_pause,
+            "left_seconds": burst_left,
+            "count": _int(campaign.get("burst_count")),
+        },
         "current": current,
         "next": {
             "name": (next_row or {}).get("contact_name") or "",
