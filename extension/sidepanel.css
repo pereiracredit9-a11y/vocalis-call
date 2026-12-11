@@ -1150,10 +1150,16 @@ select { cursor: pointer; }
   padding: 6px 0;
 }
 
-.call-rings { position: absolute; display: grid; place-items: center; }
+.call-rings {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: grid;
+  place-items: center;
+}
 
 .call-rings i {
-  position: absolute;
+  grid-area: 1 / 1;
   width: 132px;
   height: 132px;
   border-radius: 50%;
@@ -1164,6 +1170,8 @@ select { cursor: pointer; }
 .call-rings i:nth-child(3) { animation-delay: 2.2s; }
 
 .call-avatar {
+  position: relative;
+  z-index: 1;
   width: 132px;
   height: 132px;
   border-radius: 50%;

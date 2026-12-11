@@ -162,11 +162,16 @@ POST /api/internal/worker/jobs/<id>/recording {rate,capture,remote:{pcm,offsetMs
 `job` (claim):
 ```json
 {"id":12,"number_id":3,"chat_id":null,"live":false,"record":false,"ring_ms":25000,
- "contact":{"name":"Mariana","phone":"5511999994821","vars":{"plano":"ouro"}},
- "campaign":{"id":4,"name":"Reativacao","kind":"audio"},
+ "contact":{"name":"Mariana","phone":"5511999994821","photo":"/api/app/contacts/88/photo","vars":{"plano":"ouro"}},
+ "campaign":{"id":4,"name":"Reativacao","kind":"audio","single_call":0},
+ "queue":{"total":590,"remaining":589,"position":2,"finished":1,
+          "next":{"name":"Robson","phone":"5511937783768"}},
  "audio":{"url":"/api/app/audios/2/file","duration_ms":9000},
  "post_rules":{"no_answer":"Oi {nome}, tentei te ligar..."}}
 ```
+`contact.photo` (caminho no servidor, vazio quando o contato nao tem foto) e `queue` (posicao
+da ligacao na campanha, quanto falta e o proximo da fila) alimentam a tela de ligacao da
+extensao. `queue` tambem vem no `job`, nao precisa de outra chamada.
 Ciclo: claim (marca `running`, `claimed_by`) -> state (atualiza `started_at`, `ring_ms`) -> result
 (fecha job, grava `calls`, `contacts.last_result`, `outbox` com mensagem da regra, `log_event`).
 `requeue:true` devolve o job para `queued` (attempts+1, maximo 3). `state` responde `{"hangup":true}`
