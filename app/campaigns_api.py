@@ -75,11 +75,15 @@ CAMPAIGN_SELECT = """
            a.duration_ms AS audio_duration_ms,
            n.label AS number_label,
            n.phone AS number_phone,
+           sc.name AS single_contact_name,
+           sc.phone AS single_contact_phone,
+           sc.photo_url AS single_contact_photo,
            r.name AS remarketing_name
       FROM campaigns c
       LEFT JOIN lists l ON l.id = c.list_id
       LEFT JOIN audios a ON a.id = c.audio_id
       LEFT JOIN numbers n ON n.id = c.number_id
+      LEFT JOIN contacts sc ON sc.id = c.single_contact_id
       LEFT JOIN campaigns r ON r.id = c.remarketing_campaign_id
 """
 
@@ -313,6 +317,16 @@ def _public(row: dict, stats: dict | None = None) -> dict:
         "remarketing_name": row.get("remarketing_name"),
         "single_call": int(row.get("single_call") or 0),
         "single_contact_id": row.get("single_contact_id"),
+        "contact": (
+            {
+                "id": row.get("single_contact_id"),
+                "name": row.get("single_contact_name") or "",
+                "phone": row.get("single_contact_phone") or "",
+                "photo": row.get("single_contact_photo") or "",
+            }
+            if int(row.get("single_call") or 0)
+            else None
+        ),
         "created_at": row["created_at"],
         "started_at": row["started_at"],
         "finished_at": row["finished_at"],

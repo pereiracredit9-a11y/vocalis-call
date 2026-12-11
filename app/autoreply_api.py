@@ -91,6 +91,7 @@ def _public(user_id: int) -> dict:
     log = core.q(
         """
         SELECT r.id, r.contact_id, r.chat_id, r.phone, r.sent_at,
+               r.status, r.error,
                COALESCE(c.name, '') AS contact_name
           FROM auto_reply_log r
           LEFT JOIN contacts c ON c.id = r.contact_id
@@ -243,7 +244,12 @@ def _was_called(user_id: int, contact: dict) -> bool:
     contact_id = int(contact["id"])
     if core.q1("SELECT 1 FROM calls WHERE user_id=? AND contact_id=? LIMIT 1", (user_id, contact_id)):
         return True
-    if core.q1("SELECT 1 FROM jobs WHERE user_id=? AND contact_id=? LIMIT 1", (user_id, contact_id)):
+    # job na fila nao e ligacao: so conta quem foi discado de fato
+    if core.q1(
+        "SELECT 1 FROM jobs WHERE user_id=? AND contact_id=?"
+        " AND (status IN ('running','done') OR started_at IS NOT NULL) LIMIT 1",
+        (user_id, contact_id),
+    ):
         return True
 
     # ligacao manual ou job antigo sem contact_id: casa pelo telefone
@@ -251,13 +257,15 @@ def _was_called(user_id: int, contact: dict) -> bool:
     if variants:
         marks = ",".join("?" for _ in variants)
         if core.q1(
-            f"SELECT 1 FROM calls WHERE user_id=? AND phone IN ({marks}) LIMIT 1",
+            f"SELECT 1 FROM calls c JOIN contacts ct ON ct.id=c.contact_id "
+            f"WHERE c.user_id=? AND ct.phone IN ({marks}) LIMIT 1",
             (user_id, *variants),
         ):
             return True
         if core.q1(
             f"SELECT 1 FROM jobs j JOIN contacts c ON c.id=j.contact_id "
-            f"WHERE j.user_id=? AND c.phone IN ({marks}) LIMIT 1",
+            f"WHERE j.user_id=? AND c.phone IN ({marks})"
+            " AND (j.status IN ('running','done') OR j.started_at IS NOT NULL) LIMIT 1",
             (user_id, *variants),
         ):
             return True
@@ -280,6 +288,48 @@ def _render(text: str, contact: dict) -> str:
     return out.strip()
 
 
+def _log_skip(uid: int, contact: dict | None, chat_id: str, phone: str, reason: str) -> None:
+    """Guarda por que uma mensagem nao foi respondida (aparece no painel)."""
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc)
+    cid = int(contact["id"]) if contact else None
+    digits = core.normalize_phone(
+        phone or (chat_id.split("@", 1)[0] if chat_id else "")
+    )
+    # o WhatsApp emite varios eventos por mensagem: nao enche a lista com o mesmo motivo
+    since = (now - timedelta(minutes=10)).replace(microsecond=0).isoformat()
+    if cid is not None:
+        same = core.q1(
+            "SELECT id FROM auto_reply_log WHERE user_id=? AND contact_id=?"
+            " AND status='skipped' AND error=? AND sent_at>? LIMIT 1",
+            (uid, cid, reason, since),
+        )
+    else:
+        same = core.q1(
+            "SELECT id FROM auto_reply_log WHERE user_id=? AND contact_id IS NULL"
+            " AND phone=? AND status='skipped' AND error=? AND sent_at>? LIMIT 1",
+            (uid, digits, reason, since),
+        )
+    if same:
+        return
+    try:
+        core.ex(
+            "INSERT INTO auto_reply_log(user_id,contact_id,chat_id,phone,sent_at,status,error)"
+            " VALUES(?,?,?,?,?,'skipped',?)",
+            (
+                uid,
+                cid,
+                chat_id,
+                digits,
+                now.replace(microsecond=0).isoformat(),
+                reason,
+            ),
+        )
+    except Exception:
+        pass
+
+
 def _decide(uid: int, cfg: dict, chat_id: str, phone: str, *, consume: bool) -> dict:
     """Decide se esta mensagem merece resposta. `consume` grava o log e trava a duplicata."""
     if not int(cfg["enabled"] or 0):
@@ -290,10 +340,14 @@ def _decide(uid: int, cfg: dict, chat_id: str, phone: str, *, consume: bool) -> 
 
     contact = _find_contact(uid, chat_id, phone)
     if not contact:
+        if consume:
+            _log_skip(uid, None, chat_id, phone, "unknown_contact")
         return {"reply": None, "reason": "unknown_contact"}
 
     called = _was_called(uid, contact)
     if int(cfg["only_called"] or 0) and not called:
+        if consume:
+            _log_skip(uid, contact, chat_id, phone, "not_called")
         return {"reply": None, "reason": "not_called", "contact": contact}
 
     from datetime import datetime, timedelta, timezone
@@ -303,7 +357,7 @@ def _decide(uid: int, cfg: dict, chat_id: str, phone: str, *, consume: bool) -> 
     cooldown = (now - timedelta(seconds=90)).replace(microsecond=0).isoformat()
     if core.q1(
         "SELECT id FROM auto_reply_log WHERE user_id=? AND contact_id=? AND sent_at>? "
-        "AND status != 'failed' LIMIT 1",
+        "AND status IN ('pending','sent') LIMIT 1",
         (uid, int(contact["id"]), cooldown),
     ):
         return {"reply": None, "reason": "duplicate", "contact": contact}
@@ -313,16 +367,20 @@ def _decide(uid: int, cfg: dict, chat_id: str, phone: str, *, consume: bool) -> 
         limit = (now - timedelta(hours=repeat)).replace(microsecond=0).isoformat()
         recent = core.q1(
             "SELECT id FROM auto_reply_log WHERE user_id=? AND contact_id=? AND sent_at>? "
-            "AND status != 'failed' LIMIT 1",
+            "AND status IN ('pending','sent') LIMIT 1",
             (uid, int(contact["id"]), limit),
         )
         if recent:
+            if consume:
+                _log_skip(uid, contact, chat_id, phone, "recent")
             return {"reply": None, "reason": "recent", "contact": contact}
 
     audio = _audio(uid, cfg["audio_id"])
     document = _document(uid, cfg["document_id"])
     text = _render(str(cfg["text"] or ""), contact)
     if not text and not audio and not document:
+        if consume:
+            _log_skip(uid, contact, chat_id, phone, "empty")
         return {"reply": None, "reason": "empty", "contact": contact}
 
     log_id = None
@@ -376,6 +434,28 @@ def worker_inbound(ctx):
         consume=True,
     )
     return 200, {"reply": out["reply"], "reason": out["reason"]}
+
+
+@core.delete(r"/api/app/autoreply/log/(?P<id>\d+)")
+def delete_autoreply_log(ctx):
+    """Remove uma linha do historico de respostas (enviadas ou puladas)."""
+    uid = ctx.user_id
+    row = core.q1(
+        "SELECT id FROM auto_reply_log WHERE id=? AND user_id=?",
+        (int(ctx.path_params["id"]), uid),
+    )
+    if not row:
+        raise core.HttpError(404, "Registro nao encontrado.", "not_found")
+    core.ex("DELETE FROM auto_reply_log WHERE id=? AND user_id=?", (row["id"], uid))
+    return 200, {"ok": True}
+
+
+@core.delete(r"/api/app/autoreply/log")
+def clear_autoreply_log(ctx):
+    """Limpa o historico inteiro de respostas automaticas."""
+    uid = ctx.user_id
+    core.ex("DELETE FROM auto_reply_log WHERE user_id=?", (uid,))
+    return 200, {"ok": True}
 
 
 @core.post(r"/api/app/autoreply/test")

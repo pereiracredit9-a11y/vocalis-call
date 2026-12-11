@@ -106,9 +106,11 @@ def _sweep_queue(user_id: int | None = None) -> None:
             (now, *tail),
         ),
         # 3. contato que ja recebeu ligacao nas ultimas 2h sai da fila
+        #    (so em campanha em lote: avulsa e uma discagem pedida na mao)
         (
             "UPDATE jobs SET status='skipped', result='skipped', ended_at=?,"
             " error='recent_call' WHERE status='queued' AND attempts=0"
+            " AND campaign_id IN (SELECT id FROM campaigns WHERE single_call=0)"
             " AND EXISTS (SELECT 1 FROM calls c2 WHERE c2.user_id=jobs.user_id"
             "   AND c2.contact_id=jobs.contact_id AND c2.ended_at>=?)" + scope,
             (now, cutoff, *tail),

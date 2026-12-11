@@ -409,6 +409,8 @@ tbody tr.clickable { cursor: pointer; }
 }
 .avatar.lg { width: 44px; height: 44px; border-radius: 14px; font-size: 15px; }
 .avatar.sm { width: 26px; height: 26px; border-radius: 9px; font-size: 11px; }
+.avatar { overflow: hidden; position: relative; }
+.avatar > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .avatar.tone-a { background: linear-gradient(150deg, rgba(59, 130, 246, .28), rgba(59, 130, 246, .07)); color: #bfdbfe; }
 .avatar.tone-b { background: linear-gradient(150deg, rgba(37, 99, 235, .32), rgba(37, 99, 235, .08)); color: #93c5fd; }
 .avatar.tone-c { background: linear-gradient(150deg, rgba(56, 189, 248, .24), rgba(56, 189, 248, .06)); color: #bae6fd; }

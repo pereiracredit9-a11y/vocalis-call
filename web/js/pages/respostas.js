@@ -169,19 +169,33 @@ export async function render(view) {
         "Quando um contato que voce chamou mandar mensagem, o envio aparece aqui."));
       return;
     }
-    logList.replaceChildren(...rows.map((row) => h("div", { class: "row between", style: { gap: "10px" } },
-      h("div", { class: "row", style: { gap: "8px", minWidth: 0 } },
-        h("span", { class: "avatar", text: fmt.initials(row.contact_name, row.phone) }),
-        h("div", { style: { minWidth: 0 } },
-          h("div", { style: { fontSize: "12.5px", fontWeight: 600 } }, row.contact_name || fmt.phone(row.phone)),
-          h("div", { class: "dim", style: { fontSize: "11px" } }, fmt.phone(row.phone)))),
-      h("div", { class: "row", style: { gap: "8px" } },
-        row.status === "failed"
-          ? pill("Falhou", "bad")
-          : row.status === "pending"
-            ? pill("Pendente", "warn")
-            : pill("Enviada", "ok"),
-        h("span", { class: "dim", style: { fontSize: "11px", whiteSpace: "nowrap" } }, fmt.datetime(row.sent_at))))));
+    const REASON = {
+      unknown_contact: "contato fora da base",
+      not_called: "ainda nao foi chamado",
+      recent: "ja respondido dentro do intervalo",
+      duplicate: "mensagem repetida",
+      empty: "sem texto, audio ou PDF",
+    };
+    logList.replaceChildren(...rows.map((row) => {
+      const skipped = row.status === "skipped";
+      const reason = skipped ? (REASON[row.error] || row.error || "nao respondida") : "";
+      return h("div", { class: "row between", style: { gap: "10px" } },
+        h("div", { class: "row", style: { gap: "8px", minWidth: 0 } },
+          h("span", { class: "avatar", text: fmt.initials(row.contact_name, row.phone) }),
+          h("div", { style: { minWidth: 0 } },
+            h("div", { style: { fontSize: "12.5px", fontWeight: 600 } }, row.contact_name || fmt.phone(row.phone)),
+            h("div", { class: "dim", style: { fontSize: "11px" } }, fmt.phone(row.phone)),
+            reason ? h("div", { class: "dim", style: { fontSize: "10.5px", color: "var(--warn, #f0b45a)" } }, reason) : null)),
+        h("div", { class: "row", style: { gap: "8px" } },
+          row.status === "failed"
+            ? pill("Falhou", "bad")
+            : row.status === "pending"
+              ? pill("Pendente", "warn")
+              : skipped
+                ? pill("Pulada", "warn")
+                : pill("Enviada", "ok"),
+          h("span", { class: "dim", style: { fontSize: "11px", whiteSpace: "nowrap" } }, fmt.datetime(row.sent_at))));
+    }));
   }
 
   // ------------------------------------------------------------ acoes

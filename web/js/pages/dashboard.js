@@ -856,7 +856,17 @@ export async function render(view, ctx) {
             h("td", null, resultPill(r.result)),
             h("td", null,
               h("div", { class: "recent-contact" },
-                h("span", { class: `avatar sm tone-${["a", "b", "c", "d"][i % 4]}` }, fmt.initials(contact.name, contact.phone)),
+                (() => {
+                  const cls = `avatar sm tone-${["a", "b", "c", "d"][i % 4]}`;
+                  if (!contact.photo) return h("span", { class: cls }, fmt.initials(contact.name, contact.phone));
+                  const img = h("img", { src: contact.photo, alt: contact.name || contact.phone });
+                  const box = h("span", { class: cls }, img);
+                  img.addEventListener("error", () => {
+                    img.remove();
+                    box.textContent = fmt.initials(contact.name, contact.phone);
+                  }, { once: true });
+                  return box;
+                })(),
                 h("div", { class: "recent-id" },
                   h("b", null, contact.name || fmt.phone(contact.phone)),
                   h("span", { class: "mono" }, fmt.phone(contact.phone))))),

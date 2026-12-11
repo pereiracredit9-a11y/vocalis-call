@@ -265,7 +265,7 @@ def dashboard_summary(ctx):
 
     recent_rows = core.q(
         "SELECT c.id, c.result, c.ended_at,"
-        " ct.name AS contact_name, ct.phone AS contact_phone,"
+        " ct.name AS contact_name, ct.phone AS contact_phone, ct.photo_url AS contact_photo,"
         " cp.name AS campaign_name "
         "FROM calls c "
         "LEFT JOIN contacts ct ON ct.id=c.contact_id "
@@ -274,9 +274,18 @@ def dashboard_summary(ctx):
         " ORDER BY c.ended_at DESC, c.id DESC LIMIT 8",
         (uid, start, end),
     )
+    token = (ctx.token or "").strip()
     recent = [{
         "id": r["id"],
-        "contact": {"name": r.get("contact_name") or "", "phone": r.get("contact_phone") or ""},
+        "contact": {
+            "name": r.get("contact_name") or "",
+            "phone": r.get("contact_phone") or "",
+            "photo": (
+                (r.get("contact_photo") or "")
+                + ("&" if "?" in (r.get("contact_photo") or "") else "?")
+                + "token=" + token
+            ) if r.get("contact_photo") and token else "",
+        },
         "result": r.get("result"),
         "ended_at": r.get("ended_at"),
         "campaign": {"name": r.get("campaign_name") or ""},

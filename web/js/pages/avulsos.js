@@ -1,7 +1,7 @@
 /* Vocalis Call - pagina "Avulsos": ligacoes de um contato so.
    Nao sao campanhas: cada linha e uma discagem unica, com o resultado do dia. */
 
-import { api, get, post, h, mount, fmt, toast, pill, icon, emptyState } from "../core.js";
+import { api, get, post, h, mount, fmt, toast, pill, icon, emptyState, getToken } from "../core.js";
 
 const STATUS = {
   draft: { label: "Na fila", kind: "idle" },
@@ -78,11 +78,31 @@ export async function render(view) {
     remove(item);
   }
 
+  function avulsaAvatar(item) {
+    const contact = item.contact || {};
+    const name = String(contact.name || "").trim();
+    const label = name || fmt.phone(contact.phone) || "contato";
+    const box = h("div", { class: "avatar tone-b", style: { width: "38px", height: "38px", borderRadius: "12px" } },
+      fmt.initials(name, contact.phone));
+    if (contact.photo) {
+      const token = getToken();
+      const src = contact.photo + (contact.photo.includes("?") ? "&" : "?") + "token=" + token;
+      const img = h("img", { src: src, alt: label });
+      img.addEventListener("error", () => img.remove(), { once: true });
+      box.append(img);
+    }
+    return box;
+  }
+
   function card(item) {
     const st = item.stats || {};
     const total = Number(st.total || 0);
     const done = Number(st.done || 0);
     const whenText = when(item.created_at);
+    const contact = item.contact || {};
+    const name = String(contact.name || "").trim();
+    const junkName = !name || name.length < 2 || !/[0-9A-Za-zÀ-ÿ]/.test(name);
+    const title = junkName ? (fmt.phone(contact.phone) || item.name) : name;
     const actions = [];
     if (item.status === "running") {
       actions.push(h("button", { class: "btn primary sm", onClick: () => start(item) },
@@ -97,11 +117,12 @@ export async function render(view) {
     return h("div", { class: "card", style: { padding: "15px 17px", display: "grid", gap: "11px" } },
       h("div", { class: "row between", style: { alignItems: "flex-start", gap: "10px" } },
         h("div", { class: "row", style: { gap: "11px", minWidth: 0 } },
-          h("div", { class: "avatar tone-b", html: icon("phone", 16) }),
+          avulsaAvatar(item),
           h("div", { style: { minWidth: 0 } },
-            h("div", { class: "truncate", style: { fontSize: "14.5px", fontWeight: 640 } }, item.name),
-            h("div", { class: "dim", style: { fontSize: "11.5px" } },
-              [item.number_label ? `${item.number_label} ${item.number_phone ? fmt.phone(item.number_phone) : ""}`.trim() : "qualquer numero",
+            h("div", { class: "truncate", style: { fontSize: "14.5px", fontWeight: 640 } }, title),
+            h("div", { class: "dim mono", style: { fontSize: "11.5px" } },
+              [!junkName && contact.phone ? fmt.phone(contact.phone) : "sem nome no WhatsApp",
+               item.number_label ? `${item.number_label} ${item.number_phone ? fmt.phone(item.number_phone) : ""}`.trim() : "qualquer numero",
                whenText].filter(Boolean).join(" · ")))),
         statusPill(item.status)),
       h("div", { class: "row wrap", style: { gap: "18px", fontSize: "12px", color: "var(--text-3)" } },
