@@ -205,7 +205,10 @@ export async function render(view, ctx) {
         counter("Ouviram", st.listened)),
       h("div", { class: "row between wrap", style: { gap: "10px" } },
         h("div", { class: "dim", style: { fontSize: "11.5px" } },
-          `${campaign.window_start} - ${campaign.window_end} / ${daysLabel(campaign.days)} / toque ${fmt.dur(campaign.ring_ms)}`),
+          `${campaign.window_start} - ${campaign.window_end} / ${daysLabel(campaign.days)} / toque ${fmt.dur(campaign.ring_ms)}`
+          + (campaign.interval_sec
+            ? ` / intervalo ${campaign.interval_sec}s`
+            : ` / intervalo ${campaign.interval_min}-${campaign.interval_max} min`)),
         actionButtons(campaign)));
   }
 

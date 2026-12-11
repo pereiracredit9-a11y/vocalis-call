@@ -128,8 +128,8 @@ conhecido que ja teve ligacao (`only_called`), respeita 90 s de deduplicacao, o 
 ```
 GET    /api/app/campaigns -> {campaigns:[{...,stats:{total,queued,done,answered,listened}}]}
 POST   /api/app/campaigns {name,kind,list_id,audio_id,number_id,ring_ms,interval_min,interval_max,
-                           window_start,window_end,days:[1..7],daily_cap,retry_no_answer,post_rules:{},
-                           remarketing_campaign_id,remarketing_mode:"new",single_call:0|1} -> {campaign}
+                           interval_sec,window_start,window_end,days:[1..7],daily_cap,retry_no_answer,
+                           post_rules:{},remarketing_campaign_id,remarketing_mode:"new",single_call:0|1} -> {campaign}
 GET    /api/app/campaigns/<id> -> {campaign,stats,jobs:[{id,contact:{name,phone},status,result,ring_ms,listened_ms,ended_at}]}
 PATCH  /api/app/campaigns/<id>
 POST   /api/app/campaigns/<id>/start|pause|resume|stop -> {campaign}
@@ -140,6 +140,8 @@ GET    /api/app/campaigns/<id>/export.csv -> text/csv
 esse campo); o painel separa essas linhas das campanhas em lote.
 `PATCH` aceita qualquer campanha que nao esteja `done` e so afeta jobs que ainda nao comecaram.
 `start` materializa os jobs da lista (status `queued`, `position`), seta `running` e `started_at`.
+`interval_sec > 0` fixa o espacamento entre ligacoes em segundos (o claim do worker respeita e
+devolve `next_dial_in_ms`); `0` volta a usar `interval_min`/`interval_max`.
 `post_rules` = `{"listened":"texto","partial":"...","no_answer":"...","busy":"...","answered":"..."}`;
 texto aceita `{nome}`, `{telefone}` e variaveis do contato.
 `remarketing_campaign_id` manda quem nao atender (`no_answer`/`busy`) para a fila dessa campanha;
