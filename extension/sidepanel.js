@@ -1577,6 +1577,26 @@
     });
     fileInput.addEventListener("change", () => uploadReplyDocument());
     saveBtn.addEventListener("click", () => saveReply());
+    testBtn.addEventListener("click", async () => {
+      const phone = testInput.value.replace(/\D/g, "");
+      if (!phone) {
+        testOut.textContent = "Digite o telefone com DDD.";
+        return;
+      }
+      testBtn.disabled = true;
+      testOut.textContent = "Conferindo…";
+      try {
+        const res = await api("POST", "/api/app/autoreply/test", { phone });
+        const who = (res && res.contact && (res.contact.name || fmtPhone(res.contact.phone))) || fmtPhone(phone);
+        testOut.textContent = res && res.would_reply
+          ? "Vai responder " + who + " agora."
+          : (res && res.message) || "Não vai responder este contato.";
+      } catch (err) {
+        testOut.textContent = err.message || "Não foi possível testar.";
+      } finally {
+        testBtn.disabled = false;
+      }
+    });
   }
 
   function paintReply() {
