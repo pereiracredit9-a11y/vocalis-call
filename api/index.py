@@ -5,15 +5,10 @@ BaseHTTPRequestHandler). O rewrite de `vercel.json` manda /api/* para esta
 funcao e repassa o caminho original em `__p`, porque o roteador do painel
 trabalha com o caminho real (`/api/auth/login`, `/api/app/campanhas`, ...).
 
-Como /tmp e o unico diretorio gravavel, cada instancia tem seu proprio banco.
-Duas providencias deixam isso transparente para quem usa:
-
-1. o token de sessao e assinado (HMAC) e vale em qualquer instancia;
-2. a primeira requisicao de uma instancia nova popula o banco com a conta e os
-   dados de demonstracao (`seed.py`), em vez de aparecer vazio.
-
-Para dados permanentes, suba `server.py` numa maquina com disco e aponte o
-rewrite de /api para ela.
+O banco (Postgres/Supabase) e os arquivos (Storage) sao externos: os dados
+sobrevivem a reinicio de instancia. Sem `LIGZAP_DATABASE_URL` a funcao cai no
+SQLite de /tmp e a primeira requisicao popula a conta e os dados de
+demonstracao (`seed.py`), em vez de aparecer vazio.
 """
 from __future__ import annotations
 

@@ -5,6 +5,7 @@
   "cleanUrls": true,
   "functions": {
     "api/index.py": {
+      "maxDuration": 60,
       "includeFiles": "{app/**,extension/**,assets/**,server.py,seed.py}"
     }
   },

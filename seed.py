@@ -109,11 +109,11 @@ def main() -> None:
     audio_ids = []
     for i, (name, kind, text, secs) in enumerate(audios):
         path = f"audios/seed_{i}.wav"
-        full = os.path.join(core.UPLOAD_DIR, path)
-        os.makedirs(os.path.dirname(full), exist_ok=True)
-        if not os.path.exists(full):
-            with open(full, "wb") as fh:
-                fh.write(core.generate_tone_wav(text or name, seconds=secs, freq=392 + i * 40))
+        full = core.file_path(path)
+        if not full:
+            data = core.generate_tone_wav(text or name, seconds=secs, freq=392 + i * 40)
+            core.file_put(path, data, "audio/wav")
+            full = core.file_path(path)
         aid = core.ex(
             "INSERT INTO audios(user_id,name,kind,path,duration_ms,voice,text,size_bytes,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
             (uid, name, kind, path, core.audio_duration_ms(path), "nova" if kind == "tts" else "",

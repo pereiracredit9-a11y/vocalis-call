@@ -43,13 +43,10 @@ def _store(asset: str, subdir: str) -> tuple[str, int] | None:
         return None
     ext = os.path.splitext(asset)[1].lower() or ".bin"
     name = secrets.token_hex(12) + ext
-    folder = os.path.join(core.UPLOAD_DIR, subdir)
-    os.makedirs(folder, exist_ok=True)
     with open(src, "rb") as fh:
         data = fh.read()
-    with open(os.path.join(folder, name), "wb") as fh:
-        fh.write(data)
-    return os.path.join(subdir, name), len(data)
+    rel = core.file_put(subdir + "/" + name, data)
+    return rel, len(data)
 
 
 def _audio(user_id: int, asset: str = AUDIO_ASSET, name: str = AUDIO_NAME) -> int | None:

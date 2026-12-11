@@ -209,6 +209,19 @@ Escuro, esmeralda `#2ee6a8`, cartoes `1px solid var(--line)`, raio 16, tipografi
 Sem emoji, sem gradiente exagerado, sem sombra pesada. Portugues sem acento quando o arquivo for
 gravado em ASCII (o servidor entrega UTF-8, mas mantenha o codigo estavel).
 
+## Banco e arquivos
+
+- SQLite local por padrao (`data/ligzap.db`), Postgres quando `LIGZAP_DATABASE_URL`
+  aponta para um banco (Supabase em producao).
+- `app/pgdb.py` traduz o dialeto SQLite na execucao: `?` -> `%s`,
+  `INSERT OR IGNORE/REPLACE`, `RETURNING id`, `BEGIN IMMEDIATE`, `LIKE` -> `ILIKE`
+  e o DDL (`INTEGER PRIMARY KEY AUTOINCREMENT` -> `BIGSERIAL PRIMARY KEY`).
+- Use sempre `core.local_date(col)` e `core.local_hour(col)` para data/hora locais:
+  elas montam a expressao certa para cada banco. Nunca escreva `date(col, ...)` a mao.
+- Arquivos (audios, PDFs, gravacoes) passam por `core.file_put/file_path/file_get/file_remove`
+  e sao espelhados no Supabase Storage quando `LIGZAP_SUPABASE_URL`/`KEY` existem.
+- `py tools/migrate_to_supabase.py` copia banco + uploads do SQLite para o Supabase.
+
 ## Verificacao
 
 ```

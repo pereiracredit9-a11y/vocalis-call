@@ -71,18 +71,29 @@ Dois destinos, um repositório:
 - **Painel + API no Vercel** — `vercel.json` monta o painel estático (`web/`) e
   publica `api/index.py`, que reaproveita o mesmo roteador do `server.py`. O
   rewrite manda `/api/*` para a função e devolve o caminho original em `__p`.
-- **Banco** — no Vercel o SQLite e os uploads ficam em `/tmp/vocalis`, o único
-  diretório gravável. A conta demo (`demo@vocalis.app` / `demo123`) é criada no
-  primeiro acesso e os dados duram enquanto a instância estiver quente; cold
-  start começa do zero.
+- **Banco e arquivos — Supabase** (`vocalis-call`, região us-east-1):
+  - `LIGZAP_DATABASE_URL` = `postgresql://postgres.<ref>:<senha>@aws-2-us-east-1.pooler.supabase.com:6543/postgres`
+    (transaction pooler: é o endereço IPv4, obrigatório para o Vercel).
+  - `LIGZAP_SUPABASE_URL`, `LIGZAP_SUPABASE_KEY` (service role) e
+    `LIGZAP_SUPABASE_BUCKET=vocalis` guardam áudios, PDFs e gravações.
+  - Sem essas variáveis o projeto roda em SQLite + disco, como antes.
 
-Para dados permanentes, suba `server.py` numa máquina com disco (VPS, Render,
-Fly, Railway) e troque o rewrite de `/api/:path*` no `vercel.json` para apontar
-a ela:
+O mesmo código fala SQLite e Postgres: `app/pgdb.py` traduz o dialeto na hora da
+execução (`?` → `%s`, `INSERT OR IGNORE/REPLACE`, `RETURNING id`, `date()` com
+fuso, `LIKE` → `ILIKE`, DDL). Por isso nenhuma consulta precisou ser reescrita.
 
-```json
-{ "source": "/api/:path*", "destination": "https://SEU-BACKEND/api/:path*" }
+```powershell
+# migrar o banco local e os uploads para o Supabase (idempotente)
+py tools/migrate_to_supabase.py
+
+# publicar a configuração no Vercel
+vercel env add LIGZAP_DATABASE_URL production
+vercel --prod
 ```
+
+`GET /api/health` informa `storage.database` (`postgres`/`sqlite`) e
+`storage.files` (`supabase`/`local`), e a página **Extensão** mostra onde os dados
+estão guardados.
 
 Comandos usados:
 

@@ -208,6 +208,15 @@ def main():
     st, d = call("/api/internal/worker/inbound", {"chat_id": "559900000000@c.us", "phone": "559900000000"}, token)
     check("ignora contato desconhecido", st == 200 and not d.get("reply"), f"{st} {d}")
 
+    # ---------------------------------------------------------------- limpeza
+    # sem isto a campanha do teste fica "running" e qualquer worker conectado
+    # continua discando os contatos de mentira depois que o smoke termina
+    if cid:
+        st, _ = call(f"/api/app/campaigns/{cid}", token=token, method="DELETE")
+        check("campanha de teste removida", st == 200, f"{st}")
+    if list_id:
+        call(f"/api/app/lists/{list_id}", token=token, method="DELETE")
+
     # ---------------------------------------------------------------- encerramento
     print(f"\n{G if fail_count == 0 else R}{ok_count} ok, {fail_count} falhas{X}")
     sys.exit(1 if fail_count else 0)

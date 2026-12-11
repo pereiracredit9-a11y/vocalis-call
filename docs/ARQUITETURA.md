@@ -18,9 +18,14 @@
 
 ## Decisões
 
-**Zero dependências.** O servidor é `ThreadingHTTPServer` + `sqlite3` + `hmac`/`hashlib`.
-Motivo: roda em qualquer máquina com Python, sem pip, sem build, sem surpresa de versão.
-O painel é ES modules nativos servidos pelo mesmo processo — nada de bundler.
+**Zero dependências no núcleo.** O servidor é `ThreadingHTTPServer` + `sqlite3` + `hmac`/`hashlib`.
+Motivo: roda em qualquer máquina com Python, sem build, sem surpresa de versão. A única
+dependência opcional é `pg8000` (Python puro), usada quando o banco é Postgres — em produção no
+Vercel, onde disco local não persiste.
+
+**Banco trocável.** Todas as consultas são escritas no dialeto do SQLite e `app/pgdb.py`
+traduz na execução quando `LIGZAP_DATABASE_URL` existe. Nenhum módulo de domínio sabe qual
+banco está por baixo; `core.local_date`/`core.local_hour` resolvem o fuso dos dois lados.
 
 **Fila por pull, não por push.** O worker (extensão ou simulador) chama `claim`, executa a
 ligação e devolve `state`/`result`. Isso deixa o worker sem estado, sobrevive a reload da

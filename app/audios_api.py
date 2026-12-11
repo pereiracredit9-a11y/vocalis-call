@@ -298,9 +298,7 @@ def tts_audio(ctx):
 
     folder = _audio_folder()
     filename = "tts_" + secrets.token_hex(8) + ext
-    with open(os.path.join(folder, filename), "wb") as fh:
-        fh.write(data)
-    rel_path = "audios/" + filename
+    rel_path = core.file_put("audios/" + filename, data, CTYPE_BY_EXT.get(ext, "audio/wav"))
     duration = core.audio_duration_ms(rel_path)
 
     audio_id = core.ex(
@@ -332,9 +330,8 @@ def serve_audio(ctx):
     row = _get_audio(int(user["id"]), audio_id)
 
     rel = row.get("path") or ""
-    full = os.path.normpath(os.path.join(core.UPLOAD_DIR, rel))
-    root = os.path.normpath(core.UPLOAD_DIR)
-    if not full.startswith(root + os.sep) or not os.path.isfile(full):
+    full = core.file_path(rel)
+    if not full:
         raise core.HttpError(404, "Arquivo do audio nao esta mais no disco.", "not_found")
 
     with open(full, "rb") as fh:
@@ -357,13 +354,7 @@ def delete_audio(ctx):
 
     rel = row.get("path") or ""
     if rel:
-        full = os.path.normpath(os.path.join(core.UPLOAD_DIR, rel))
-        root = os.path.normpath(core.UPLOAD_DIR)
-        if full.startswith(root + os.sep) and os.path.isfile(full):
-            try:
-                os.remove(full)
-            except OSError:
-                pass
+        core.file_remove(rel)
 
     core.ex("DELETE FROM audios WHERE id=? AND user_id=?", (audio_id, uid))
     core.log_event(uid, "audio", f"Audio removido: {row.get('name')}", audio_id=audio_id)

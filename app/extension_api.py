@@ -89,11 +89,17 @@ def extension_info(ctx):
         """,
         (ctx.user_id,),
     )
+    from . import supabase_storage
+
     return 200, {
         "version": _version(),
         "server_url": origin,
         "download_url": "/api/app/extension/download",
+        # com Postgres os dados sobrevivem ao reinicio da instancia (Vercel)
         "persistent_disk": not bool(os.environ.get("VERCEL")),
+        "persistent_data": bool(core.USE_POSTGRES),
+        "database": "postgres" if core.USE_POSTGRES else "sqlite",
+        "files": "supabase" if supabase_storage.enabled() else "local",
         "numbers": [
             {
                 "id": n["id"],

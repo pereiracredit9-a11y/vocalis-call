@@ -38,11 +38,18 @@ def health(ctx):
         db_ok = False
 
     ok = data_ok and db_ok
+    from app import supabase_storage
+
     return (200 if ok else 503), {
         "status": "ok" if ok else "degraded",
         "version": VERSION,
         "env": os.environ.get("LIGZAP_ENV") or "dev",
-        "storage": {"data": data_ok, "database": db_ok},
+        "storage": {
+            "data": data_ok,
+            "database": db_ok,
+            "database_kind": "postgres" if core.USE_POSTGRES else "sqlite",
+            "files": "supabase" if supabase_storage.enabled() else "local",
+        },
         "routes": len(core.ROUTES),
         "uptime_s": int(time.time() - STARTED_AT),
         "secret_configured": bool(os.environ.get("LIGZAP_SECRET")),

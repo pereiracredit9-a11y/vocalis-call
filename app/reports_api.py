@@ -442,7 +442,7 @@ def reports(ctx):
 
     # por hora (0..23), preenchendo zeros
     hour_rows = core.q(
-        f"SELECT CAST(strftime('%H', ended_at, '{core.tz_modifier()}') AS INTEGER) AS hour,"
+        f"SELECT {core.local_hour('ended_at')} AS hour,"
         " COUNT(*) AS calls "
         f"FROM calls WHERE {where} GROUP BY hour ORDER BY hour",
         params,

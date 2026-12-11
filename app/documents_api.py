@@ -78,13 +78,7 @@ def delete_document(ctx):
     row = _own(ctx, int(ctx.path_params["id"]))
     rel = row.get("path") or ""
     if rel:
-        full = os.path.normpath(os.path.join(core.UPLOAD_DIR, rel))
-        root = os.path.normpath(core.UPLOAD_DIR)
-        if full.startswith(root + os.sep) and os.path.isfile(full):
-            try:
-                os.remove(full)
-            except OSError:
-                pass
+        core.file_remove(rel)
     core.ex("DELETE FROM documents WHERE id=? AND user_id=?", (row["id"], ctx.user_id))
     core.log_event(ctx.user_id, "document", f"Documento removido: {row['name']}")
     return 200, {"ok": True, "id": int(row["id"])}
@@ -105,9 +99,8 @@ def serve_document(ctx):
         raise core.HttpError(404, "Documento nao encontrado", "not_found")
 
     rel = row.get("path") or ""
-    full = os.path.normpath(os.path.join(core.UPLOAD_DIR, rel))
-    root = os.path.normpath(core.UPLOAD_DIR)
-    if not full.startswith(root + os.sep) or not os.path.isfile(full):
+    full = core.file_path(rel)
+    if not full:
         raise core.HttpError(404, "Arquivo nao esta mais no disco.", "not_found")
 
     with open(full, "rb") as fh:

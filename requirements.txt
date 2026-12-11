@@ -1,0 +1,2 @@
+# Banco de dados do painel (Supabase/Postgres). Python puro: instala sem build.
+pg8000==1.31.8

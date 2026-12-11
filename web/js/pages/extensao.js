@@ -82,8 +82,6 @@ export async function render(view) {
             "Este e o mesmo endereco do painel. Se voce trocar de servidor, baixe a extensao de novo por aqui.")),
       )),
 
-    noteHost,
-
     h("div", { class: "grid c2", style: { alignItems: "start" } },
       h("section", { class: "card" },
         h("div", { class: "card-body stack" },
@@ -127,7 +125,18 @@ export async function render(view) {
     document.getElementById("ext-count").textContent =
       list.length === 1 ? "1 numero" : list.length + " numeros";
 
-    if (info.persistent_disk === false) {
+    if (info.persistent_data === true) {
+      noteHost.replaceChildren(
+        h("section", { class: "card" },
+          h("div", { class: "card-body stack", style: { gap: "6px" } },
+            h("b", null, "Onde os dados ficam guardados"),
+            h("div", { class: "dim", style: { fontSize: "12.5px", lineHeight: "1.55" } },
+              "Contatos, ligacoes, historico e mensagens ficam num banco Postgres (Supabase), ",
+              "e os audios/PDFs num bucket privado. Nada se perde quando o servidor reinicia."),
+            h("div", { class: "row", style: { gap: "8px", flexWrap: "wrap" } },
+              h("span", { class: "pill ok" }, "Banco: Postgres"),
+              h("span", { class: "pill ok" }, info.files === "supabase" ? "Arquivos: Supabase" : "Arquivos: disco")))));
+    } else if (info.persistent_disk === false) {
       noteHost.replaceChildren(
         h("section", { class: "card" },
           h("div", { class: "card-body stack", style: { gap: "6px" } },

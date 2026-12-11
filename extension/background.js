@@ -592,6 +592,11 @@ async function heartbeat(wa) {
       lastHeartbeatAt: Date.now()
     });
     await applyNumberActions(res && res.numbers);
+    const rebound = res && res.number_id ? Number(res.number_id) : 0;
+    if (rebound && Number(auth.numberId) !== rebound) {
+      await chrome.storage.local.set({ [LS_AUTH]: Object.assign({}, auth, { numberId: rebound }) });
+      await addLog("WhatsApp religado ao painel (numero " + rebound + ").", "ok");
+    }
   } catch (err) {
     await handleApiError(err);
   }

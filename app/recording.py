@@ -118,9 +118,7 @@ def _folder() -> str:
 
 def _write(pcm: bytes, rate: int) -> str:
     name = secrets.token_hex(10) + ".wav"
-    with open(os.path.join(_folder(), name), "wb") as fh:
-        fh.write(wav_bytes(pcm, rate))
-    return SUB_DIR + "/" + name
+    return core.file_put(SUB_DIR + "/" + name, wav_bytes(pcm, rate), "audio/wav")
 
 
 def store(job_id: int, payload: dict) -> dict | None:
@@ -181,8 +179,4 @@ def absolute(kind: str, recording: dict | None) -> str | None:
     rel = recording.get(kind)
     if not rel:
         return None
-    full = os.path.normpath(os.path.join(core.UPLOAD_DIR, rel))
-    root = os.path.normpath(core.UPLOAD_DIR)
-    if not full.startswith(root + os.sep) or not os.path.isfile(full):
-        return None
-    return full
+    return core.file_path(rel) or None

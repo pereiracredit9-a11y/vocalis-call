@@ -39,11 +39,43 @@ from typing import Any, Callable
 # Caminhos
 # ---------------------------------------------------------------------------
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _load_env_file(name: str) -> None:
+    """Le KEY=VALOR de um arquivo .env sem sobrescrever o ambiente real."""
+    path = os.path.join(BASE_DIR, name)
+    if not os.path.isfile(path):
+        return
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                key = key.strip()
+                value = value.strip().strip('"').strip("'")
+                if key and value and key not in os.environ:
+                    os.environ[key] = value
+    except OSError:
+        pass
+
+
+_load_env_file(".env.supabase")
+_load_env_file(".env")
+
 # LIGZAP_DATA permite apontar dados para outro disco (no Vercel, /tmp).
 DATA_DIR = os.environ.get("LIGZAP_DATA") or os.path.join(BASE_DIR, "data")
 UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
 WEB_DIR = os.path.join(BASE_DIR, "web")
 DB_PATH = os.environ.get("LIGZAP_DB", os.path.join(DATA_DIR, "ligzap.db"))
+
+# Com uma URL de Postgres o banco deixa de ser o arquivo local: os dados
+# sobrevivem a reinicio de instancia (Vercel) e ficam num so lugar.
+DATABASE_URL = (
+    os.environ.get("LIGZAP_DATABASE_URL") or os.environ.get("DATABASE_URL") or ""
+).strip()
+USE_POSTGRES = DATABASE_URL.startswith(("postgres://", "postgresql://"))
 
 for _d in (DATA_DIR, UPLOAD_DIR):
     os.makedirs(_d, exist_ok=True)
@@ -79,11 +111,98 @@ class UploadedFile:
         ext = os.path.splitext(self.filename)[1].lower() or ".bin"
         ext = re.sub(r"[^a-z0-9.]", "", ext)[:8]
         name = secrets.token_hex(12) + ext
-        folder = os.path.join(UPLOAD_DIR, subdir) if subdir else UPLOAD_DIR
-        os.makedirs(folder, exist_ok=True)
-        with open(os.path.join(folder, name), "wb") as fh:
-            fh.write(self.data)
-        return os.path.join(subdir, name) if subdir else name
+        rel = (subdir + "/" + name) if subdir else name
+        return file_put(rel, self.data, self.content_type)
+
+
+# ---------------------------------------------------------------------------
+# Arquivos: disco local + Supabase Storage
+# ---------------------------------------------------------------------------
+def _rel_path(path: str) -> str:
+    return str(path or "").replace("\\", "/").lstrip("/")
+
+
+def _full_path(rel: str) -> str:
+    full = os.path.normpath(os.path.join(UPLOAD_DIR, rel))
+    root = os.path.normpath(UPLOAD_DIR)
+    if not full.startswith(root + os.sep):
+        return ""
+    return full
+
+
+def file_put(rel: str, data: bytes, content_type: str = "") -> str:
+    """Grava no disco e espelha no Storage (quando configurado)."""
+    rel = _rel_path(rel)
+    full = _full_path(rel)
+    if not full:
+        raise ValueError("caminho de arquivo invalido")
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    with open(full, "wb") as fh:
+        fh.write(data)
+    try:
+        from app import supabase_storage
+
+        supabase_storage.upload(rel, data, content_type)
+    except Exception:
+        pass
+    return rel
+
+
+def file_path(rel: str) -> str:
+    """Caminho absoluto do arquivo; baixa do Storage se nao estiver no disco."""
+    rel = _rel_path(rel)
+    full = _full_path(rel)
+    if not full:
+        return ""
+    if os.path.isfile(full):
+        return full
+    try:
+        from app import supabase_storage
+
+        data = supabase_storage.download(rel)
+    except Exception:
+        data = None
+    if data is None:
+        return ""
+    try:
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "wb") as fh:
+            fh.write(data)
+    except OSError:
+        return ""
+    return full
+
+
+def file_exists(rel: str) -> bool:
+    return bool(file_path(rel))
+
+
+def file_get(rel: str) -> bytes | None:
+    full = file_path(rel)
+    if not full:
+        return None
+    try:
+        with open(full, "rb") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+def file_remove(rel: str) -> None:
+    rel = _rel_path(rel)
+    full = _full_path(rel)
+    if full and os.path.isfile(full):
+        try:
+            os.remove(full)
+        except OSError:
+            pass
+    try:
+        from app import supabase_storage
+
+        supabase_storage.remove(rel)
+    except Exception:
+        pass
+
 
 
 # ---------------------------------------------------------------------------
@@ -110,8 +229,23 @@ def tz_modifier() -> str:
 
 
 def local_date(column: str) -> str:
-    """Expressao SQLite da data local para uma coluna de timestamp ISO."""
+    """Expressao SQL da data local para uma coluna de timestamp ISO."""
+    if USE_POSTGRES:
+        return (
+            "to_char((%s::timestamptz + interval '%s'), 'YYYY-MM-DD')"
+            % (column, tz_modifier())
+        )
     return f"date({column}, '{tz_modifier()}')"
+
+
+def local_hour(column: str) -> str:
+    """Hora local (0-23) de uma coluna de timestamp ISO."""
+    if USE_POSTGRES:
+        return (
+            "CAST(EXTRACT(HOUR FROM (%s::timestamptz + interval '%s')) AS INTEGER)"
+            % (column, tz_modifier())
+        )
+    return f"CAST(strftime('%H', {column}, '{tz_modifier()}') AS INTEGER)"
 
 
 def today() -> str:
@@ -122,22 +256,108 @@ def today() -> str:
     ).date().isoformat()
 
 
-def db() -> sqlite3.Connection:
-    """Conexao por thread (o servidor e multi-thread)."""
+def db():
+    """Conexao por thread (o servidor e multi-thread).
+
+    SQLite por padrao; Postgres quando `LIGZAP_DATABASE_URL` esta definida.
+    """
     conn = getattr(_local, "conn", None)
-    if conn is None:
+    if conn is not None:
+        return conn
+    if USE_POSTGRES:
+        from app import pgdb
+
+        conn = pgdb.connect(DATABASE_URL)
+    else:
         conn = sqlite3.connect(DB_PATH, timeout=30, isolation_level=None)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA busy_timeout=8000")
-        _local.conn = conn
+    _local.conn = conn
     return conn
+
+
+def reset_db() -> None:
+    """Descarta a conexao da thread (troca de banco ou conexao morta)."""
+    conn = getattr(_local, "conn", None)
+    if conn is not None:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    _local.conn = None
+
+
+# ---------------------------------------------------------------------------
+# Pool de conexoes (Postgres)
+# ---------------------------------------------------------------------------
+# O servidor abre uma thread por requisicao: sem pool cada requisicao deixaria
+# uma conexao aberta ate o coletor passar, e o Postgres (15 conexoes no plano
+# free) estourava. O pool devolve a conexao para a proxima requisicao.
+_POOL: list = []
+_POOL_LOCK = threading.Lock()
+try:
+    _POOL_SIZE = max(1, int(os.environ.get("LIGZAP_POOL") or 6))
+except ValueError:
+    _POOL_SIZE = 6
+
+
+def db_checkout() -> None:
+    if not USE_POSTGRES or getattr(_local, "conn", None) is not None:
+        return
+    pooled = None
+    with _POOL_LOCK:
+        if _POOL:
+            pooled = _POOL.pop()
+    if pooled is not None and pooled.ping():
+        _local.conn = pooled
+        return
+    if pooled is not None:
+        try:
+            pooled.close()
+        except Exception:
+            pass
+    from app import pgdb
+
+    _local.conn = pgdb.connect(DATABASE_URL)
+
+
+def db_checkin() -> None:
+    if not USE_POSTGRES:
+        return
+    conn = getattr(_local, "conn", None)
+    if conn is None:
+        return
+    _local.conn = None
+    try:
+        conn.reset()
+    except Exception:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        return
+    with _POOL_LOCK:
+        if len(_POOL) < _POOL_SIZE:
+            _POOL.append(conn)
+            return
+    try:
+        conn.close()
+    except Exception:
+        pass
+
+
 
 
 def q(sql: str, params: tuple | list = ()) -> list[dict]:
     cur = db().execute(sql, params)
-    rows = [dict(r) for r in cur.fetchall()]
+    raw = cur.fetchall()
+    if USE_POSTGRES:
+        names = [col[0] for col in (cur.description or [])]
+        rows = [dict(zip(names, row)) for row in raw]
+    else:
+        rows = [dict(r) for r in raw]
     cur.close()
     return rows
 
@@ -395,6 +615,11 @@ MIGRATIONS = [
 
 
 def _columns(conn, table: str) -> set[str]:
+    if USE_POSTGRES:
+        try:
+            return set(conn.table_columns(table))
+        except Exception:
+            return set()
     try:
         rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
     except sqlite3.Error:
@@ -409,7 +634,7 @@ def migrate(conn) -> None:
             continue
         try:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
-        except sqlite3.Error as exc:
+        except Exception as exc:
             print(f"  aviso: migracao {table}.{column}: {exc}")
     # campanhas antigas de discagem unica ganham a marca que separa no painel
     try:
@@ -418,7 +643,7 @@ def migrate(conn) -> None:
             " AND (name LIKE 'Avulsa %' OR name LIKE 'Avulsa·%'"
             "      OR name LIKE 'Ligacao avulsa:%' OR name LIKE 'Ligação avulsa:%')"
         )
-    except sqlite3.Error:
+    except Exception:
         pass
     conn.commit()
 
@@ -499,16 +724,19 @@ def user_from_token(token: str) -> dict | None:
     user_id = int(payload.get("u") or 0)
     if not user_id:
         return None
+    # o e-mail assinado manda: o id local muda entre bancos (SQLite de uma
+    # instancia, Postgres de producao) e nao pode virar outra conta
+    email = str(payload.get("e") or "").strip().lower()
+    if email:
+        row = q1("SELECT * FROM users WHERE lower(email)=?", (email,))
+        if row:
+            return row
     row = q1("SELECT * FROM users WHERE id=?", (user_id,))
     if row:
         return row
-    email = str(payload.get("e") or "").strip().lower()
     if not email:
         return None
     # banco recriado (outra instancia): devolve a conta a partir do que o token carrega
-    row = q1("SELECT * FROM users WHERE lower(email)=?", (email,))
-    if row:
-        return row
     try:
         with tx():
             ex(
@@ -517,9 +745,7 @@ def user_from_token(token: str) -> dict | None:
             )
     except Exception:
         pass
-    return q1("SELECT * FROM users WHERE lower(email)=?", (email,)) or q1(
-        "SELECT * FROM users WHERE id=?", (user_id,)
-    )
+    return q1("SELECT * FROM users WHERE lower(email)=?", (email,))
 
 
 _SESSION_SECRET = os.environ.get("LIGZAP_SECRET") or "vocalis-call-sessao-v1"
@@ -772,7 +998,7 @@ def _mp3_duration_ms(head: bytes, size: int) -> int:
 
 def audio_duration_ms(path: str) -> int:
     """Duracao real de OGG/Opus, WAV, MP3 e M4A sem bibliotecas externas."""
-    full = os.path.join(UPLOAD_DIR, path)
+    full = file_path(path)
     try:
         size = os.path.getsize(full)
         with open(full, "rb") as fh:

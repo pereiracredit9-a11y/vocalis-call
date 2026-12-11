@@ -330,6 +330,7 @@ def worker_heartbeat(ctx):
     items = ctx.body.get("numbers") or []
     if not isinstance(items, list):
         items = []
+    rebound_id = None
     with core.tx():
         for item in items:
             if not isinstance(item, dict):
@@ -337,7 +338,36 @@ def worker_heartbeat(ctx):
             nid = _as_int(item.get("id"))
             row = core.q1("SELECT * FROM numbers WHERE id=? AND user_id=?", (nid, user["id"]))
             if not row:
-                continue
+                # a extensao continua logada num numero que foi excluido no
+                # painel: religa na mesma conta em vez de ficar invisivel
+                phone_in = core.normalize_phone(str(item.get("phone") or ""))
+                row = None
+                if phone_in:
+                    row = core.q1(
+                        "SELECT * FROM numbers WHERE user_id=? AND phone=?"
+                        " ORDER BY id DESC LIMIT 1",
+                        (user["id"], phone_in),
+                    )
+                if not row:
+                    row = core.q1(
+                        "SELECT * FROM numbers WHERE user_id=? ORDER BY id DESC LIMIT 1",
+                        (user["id"],),
+                    )
+                if not row:
+                    nid = core.ex(
+                        "INSERT INTO numbers(user_id,label,phone,status,created_at)"
+                        " VALUES(?,?,?,'connecting',?)",
+                        (user["id"], "Meu WhatsApp", phone_in, now),
+                    )
+                    row = core.q1("SELECT * FROM numbers WHERE id=?", (nid,))
+                nid = int(row["id"])
+                rebound_id = nid
+                core.log_event(
+                    user["id"],
+                    "number_rebound",
+                    "Extensao religada ao numero " + str(nid),
+                    number_id=nid,
+                )
             status = str(item.get("status") or row["status"]).strip().lower()
             if status not in NUMBER_STATUS:
                 status = row["status"]
@@ -384,6 +414,7 @@ def worker_heartbeat(ctx):
     return 200, {
         "numbers": [{"id": row["id"], "action": row["connect_action"]} for row in pending],
         "numbers_state": numbers_state,
+        "number_id": rebound_id,
         "reaped": reaped,
     }
 
@@ -547,7 +578,7 @@ def job_state(ctx):
     if (job.get("error") or "") == "campaign_hangup":
         return 200, {"hangup": True}
     # protecao: job que ja esgotou as tentativas nao continua no ar
-    if int(job["attempts"] or 0) >= MAX_ATTEMPTS:
+    if int(job.get("attempts") or 0) >= MAX_ATTEMPTS:
         return 200, {"hangup": True}
 
     body = ctx.body or {}
@@ -589,7 +620,8 @@ def job_result(ctx):
     result = str(body.get("result") or "").strip().lower()[:40]
     if not result:
         result = "error" if body.get("error") else "answered"
-    attempts = int(job["attempts"] or 0)
+    attempts = int(job.get("attempts") or 0)
+    campaign = core.q1("SELECT * FROM campaigns WHERE id=?", (job["campaign_id"],)) or {}
 
     if bool(body.get("requeue")) and result in ("no_answer", "busy") \
             and attempts < MAX_ATTEMPTS \

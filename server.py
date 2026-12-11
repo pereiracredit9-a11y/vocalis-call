@@ -110,6 +110,19 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- dispatch ----------
     def _dispatch(self, method: str) -> None:
+        core.db_checkout()
+        try:
+            self._route(method)
+        except Exception as exc:  # nunca derrubar a conexao sem resposta
+            traceback.print_exc()
+            try:
+                self._json(500, {"error": f"Erro interno: {exc}", "code": "internal"})
+            except Exception:
+                pass
+        finally:
+            core.db_checkin()
+
+    def _route(self, method: str) -> None:
         parsed = urlparse(self.path)
         path = unquote(parsed.path)
         query = {k: v[-1] for k, v in parse_qs(parsed.query).items()}
@@ -219,7 +232,14 @@ def main() -> None:
 
     core.init_db()
     print("Vocalis Call")
-    print(f"  banco: {core.DB_PATH}")
+    print(
+        "  banco: "
+        + (
+            "postgres (" + core.DATABASE_URL.split("@")[-1] + ")"
+            if core.USE_POSTGRES
+            else core.DB_PATH
+        )
+    )
     load_modules()
     if LOAD_ERRORS:
         print(f"  modulos com erro: {', '.join(LOAD_ERRORS)}")
