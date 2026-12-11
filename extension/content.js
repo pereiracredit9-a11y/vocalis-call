@@ -270,20 +270,32 @@
   let quickLabelText = "";
   let quickBusy = false;
 
-  function quickPlace(btn) {
+  function quickAnchor() {
     const footer = document.querySelector("footer");
-    if (!footer) {
-      btn.hidden = true;
-      return;
+    if (footer) {
+      const r = footer.getBoundingClientRect();
+      if (r.height > 30 && r.width > 80) return { left: r.left, top: r.top };
     }
-    const rect = footer.getBoundingClientRect();
-    if (!rect.height || rect.top < 80) {
+    const main = document.querySelector("#main") || document;
+    const input = main.querySelector(
+      'footer div[contenteditable="true"], div[contenteditable="true"][data-tab="10"], div[contenteditable="true"][data-tab="6"], div[contenteditable="true"]'
+    );
+    if (input) {
+      const r = input.getBoundingClientRect();
+      if (r.width > 40 && r.height > 8) return { left: r.left, top: r.top };
+    }
+    return null;
+  }
+
+  function quickPlace(btn) {
+    const anchor = quickAnchor();
+    if (!anchor || anchor.top < 60) {
       btn.hidden = true;
       return;
     }
     btn.hidden = false;
-    btn.style.left = Math.round(rect.left + 10) + "px";
-    btn.style.top = Math.round(rect.top - 46) + "px";
+    btn.style.left = Math.round(anchor.left + 10) + "px";
+    btn.style.top = Math.round(anchor.top - 44) + "px";
   }
 
   function quickText(btn, text) {
@@ -297,7 +309,7 @@
       quickPlace(existing);
       return;
     }
-    if (!quickLabelText || !document.body || !document.querySelector("footer")) return;
+    if (!quickLabelText || !document.body || !quickAnchor()) return;
 
     const btn = document.createElement("button");
     btn.id = QUICK_ID;
