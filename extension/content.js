@@ -267,7 +267,7 @@
    * ---------------------------------------------------------------- */
 
   const QUICK_ID = "vocalis-quick-audio";
-  let quickAudioName = "";
+  let quickLabelText = "";
   let quickBusy = false;
 
   function quickPlace(btn) {
@@ -297,17 +297,17 @@
       quickPlace(existing);
       return;
     }
-    if (!quickAudioName || !document.body || !document.querySelector("footer")) return;
+    if (!quickLabelText || !document.body || !document.querySelector("footer")) return;
 
     const btn = document.createElement("button");
     btn.id = QUICK_ID;
     btn.type = "button";
-    btn.title = 'Enviar "' + quickAudioName + '" na conversa aberta';
+    btn.title = quickLabelText + " na conversa aberta";
     btn.innerHTML =
       '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">' +
       '<path d="M12 15.5a3.2 3.2 0 0 0 3.2-3.2V6.4a3.2 3.2 0 1 0-6.4 0v5.9A3.2 3.2 0 0 0 12 15.5Z" fill="currentColor"/>' +
       '<path d="M6.6 11.6a5.4 5.4 0 0 0 10.8 0M12 17v3.2M9 20.2h6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>' +
-      "</svg><span data-vq-label>Enviar áudio</span>";
+      "</svg><span data-vq-label></span>";
     Object.assign(btn.style, {
       position: "fixed",
       zIndex: "2147483646",
@@ -324,6 +324,7 @@
       boxShadow: "0 10px 24px rgba(0, 0, 0, 0.45)",
       whiteSpace: "nowrap"
     });
+    quickText(btn, quickLabelText);
 
     btn.addEventListener("click", async () => {
       if (quickBusy) return;
@@ -334,20 +335,20 @@
       let ok = false;
       let message = "";
       try {
-        const res = await chrome.runtime.sendMessage({ type: "quickAudio" });
+        const res = await chrome.runtime.sendMessage({ type: "quickReply" });
         ok = !!(res && res.ok);
         message = (res && res.error) || "";
       } catch (err) {
         message = "Sem resposta da extensão.";
       }
-      quickText(btn, ok ? "Áudio enviado ✓" : "Não enviou");
-      btn.title = ok ? 'Enviado: "' + quickAudioName + '"' : message || "Falhou";
+      quickText(btn, ok ? "Enviado ✓" : "Não enviou");
+      btn.title = ok ? "Enviado na conversa aberta" : message || "Falhou";
       setTimeout(() => {
         quickBusy = false;
         btn.disabled = false;
         btn.style.opacity = "1";
-        quickText(btn, "Enviar áudio");
-      }, 2600);
+        quickText(btn, quickLabelText);
+      }, 2800);
     });
 
     document.body.appendChild(btn);
@@ -357,15 +358,19 @@
   async function quickRefresh() {
     try {
       const res = await chrome.runtime.sendMessage({ type: "quickInfo" });
-      const name = res && res.ok && res.audio ? String(res.audio) : "";
-      if (name === quickAudioName) return;
-      quickAudioName = name;
+      const label = res && res.ok ? String(res.label || "") : "";
+      if (label === quickLabelText) return;
+      quickLabelText = label;
       const btn = document.getElementById(QUICK_ID);
-      if (!name) {
+      if (!label) {
         if (btn) btn.remove();
         return;
       }
-      if (btn) btn.title = 'Enviar "' + name + '" na conversa aberta';
+      if (btn) {
+        btn.title = label + " na conversa aberta";
+        quickText(btn, label);
+        return;
+      }
       quickMount();
     } catch (err) {
       /* servidor dormindo: tenta de novo no proximo ciclo */

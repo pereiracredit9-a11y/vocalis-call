@@ -1070,10 +1070,7 @@
 
     async function deliver(target) {
       const sent = [];
-      if (reply.text) {
-        await W.chat.sendTextMessage(target, String(reply.text));
-        sent.push("mensagem");
-      }
+      // 1) audio (como mensagem de voz), 2) PDF com o texto como legenda
       if (reply.audio && reply.audio.dataUrl) {
         const audioName = reply.audio.name || "audio.mp3";
         const audioMime = reply.audio.mime || "audio/mpeg";
@@ -1081,19 +1078,29 @@
           type: "audio",
           filename: audioName,
           mimetype: audioMime,
-          ptt: /ogg|opus/i.test(audioMime)
+          isPtt: /ogg|opus/i.test(audioMime)
         });
         sent.push("audio");
       }
+      const caption = String(reply.text || "").trim();
+      const captionOnFile = caption && caption.length <= 900 ? caption : "";
       if (reply.document && reply.document.dataUrl) {
         const docName = reply.document.name || "documento.pdf";
         const docMime = reply.document.mime || "application/pdf";
         await W.chat.sendFileMessage(target, dataUrlToFile(reply.document.dataUrl, docName, docMime), {
           type: "document",
           filename: docName,
-          mimetype: docMime
+          mimetype: docMime,
+          caption: captionOnFile || undefined
         });
         sent.push("documento");
+        if (caption && !captionOnFile) {
+          await W.chat.sendTextMessage(target, caption);
+          sent.push("mensagem");
+        }
+      } else if (caption) {
+        await W.chat.sendTextMessage(target, caption);
+        sent.push("mensagem");
       }
       return { ok: true, sent: sent };
     }

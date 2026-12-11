@@ -895,21 +895,33 @@ async function quickReplyInfo() {
   try {
     const cfg = await apiGet("/api/app/autoreply");
     const audio = cfg && cfg.audio;
+    const document = cfg && cfg.document;
+    const text = String((cfg && cfg.config && cfg.config.text) || "").trim();
+    let label = "";
+    if (audio && audio.url) label = document && document.url ? "Enviar áudio + PDF" : "Enviar áudio";
+    else if (document && document.url) label = "Enviar PDF";
+    else if (text) label = "Enviar mensagem";
     return {
       ok: true,
-      audio: audio && audio.url ? String(audio.name || "Audio") : ""
+      audio: audio && audio.url ? String(audio.name || "Audio") : "",
+      document: document && document.url ? String(document.name || "Documento") : "",
+      label: label
     };
   } catch (err) {
     return { ok: false, error: (err && err.message) || "Sem resposta do servidor." };
   }
 }
 
-async function sendQuickAudio() {
+async function sendQuickReply() {
   try {
     const cfg = await apiGet("/api/app/autoreply");
     const audio = cfg && cfg.audio;
-    if (!audio || !audio.url) {
-      return { ok: false, error: "Nenhum audio configurado em Responder." };
+    const document = cfg && cfg.document;
+    const text = String((cfg && cfg.config && cfg.config.text) || "").trim();
+    const hasAudio = !!(audio && audio.url);
+    const hasDoc = !!(document && document.url);
+    if (!hasAudio && !hasDoc && !text) {
+      return { ok: false, error: "Configure a mensagem em Responder." };
     }
     const tab = await findWaTab();
     if (!tab || tab.id == null) {
@@ -924,26 +936,31 @@ async function sendQuickAudio() {
     if (!chatId) {
       return { ok: false, error: "Abra a conversa de quem voce quer responder." };
     }
-    const dataUrl = await fetchAudioDataUrl(audio);
+
+    let audioPayload = null;
+    let documentPayload = null;
+    if (hasAudio) audioPayload = Object.assign({}, audio, { dataUrl: await fetchAudioDataUrl(audio) });
+    if (hasDoc) documentPayload = Object.assign({}, document, { dataUrl: await fetchAudioDataUrl(document) });
+
     const answer = await chrome.tabs.sendMessage(tab.id, {
       type: "page",
       method: "sendReply",
       args: [{
         chatId: chatId,
-        text: "",
+        text: text,
         delayMs: 0,
-        audio: Object.assign({}, audio, { dataUrl: dataUrl }),
-        document: null
+        audio: audioPayload,
+        document: documentPayload
       }]
     });
     if (!answer || answer.ok === false) {
       throw new Error((answer && answer.error) || "O WhatsApp nao confirmou o envio.");
     }
-    await addLog("Audio enviado para " + chatId.split("@")[0] + ".", "ok");
+    await addLog("Mensagem enviada para " + chatId.split("@")[0] + ".", "ok");
     return { ok: true, sent: (answer.data && answer.data.sent) || [] };
   } catch (err) {
     const message = (err && err.message) || String(err);
-    await addLog("Falha ao enviar o audio: " + message, "warn");
+    await addLog("Falha ao enviar a mensagem: " + message, "warn");
     return { ok: false, error: message };
   }
 }
@@ -1632,7 +1649,8 @@ async function handlePanelMessage(msg) {
     case "quickInfo":
       return quickReplyInfo();
     case "quickAudio":
-      return sendQuickAudio();
+    case "quickReply":
+      return sendQuickReply();
     case "uploadDoc":
       return uploadDocMessage(msg);
     case "monitor": {
