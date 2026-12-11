@@ -737,11 +737,18 @@ async function postPhoto(msg) {
     const phone = String((msg && msg.phone) || "").replace(/\D/g, "");
     const url = String((msg && msg.url) || "");
     if (!phone || !/^https?:\/\//i.test(url)) return;
-    await api("/api/internal/worker/photo", {
+    const res = await api("/api/internal/worker/photo", {
       jobId: msg.jobId || null,
       phone: phone,
       url: url
     });
+    // guarda a foto no job em curso para a tela de ligacao mostrar na hora
+    if (!res || !res.ok || !res.photo) return;
+    const rec = await getJob();
+    if (!rec || !rec.job || !rec.job.contact) return;
+    if (msg.jobId && rec.job.id !== msg.jobId) return;
+    rec.job.contact.photo = res.photo;
+    await sessionSet({ [SS_JOB]: rec });
   } catch (err) {
     /* silencioso: foto e enfeite, nao pode travar a fila */
   }
@@ -1358,7 +1365,20 @@ async function buildSnapshot() {
       ? {
           id: rec.job.id,
           campaign: rec.job.campaign || null,
-          contact: rec.job.contact || null,
+          contact: rec.job.contact
+            ? {
+                name: (rec.job.contact.name || ""),
+                phone: (rec.job.contact.phone || ""),
+                vars: rec.job.contact.vars || {},
+                photo: (() => {
+                  const raw = String(rec.job.contact.photo || "");
+                  if (!raw || !auth) return "";
+                  if (/^https?:\/\//i.test(raw)) return raw;
+                  return auth.apiUrl + raw + (raw.includes("?") ? "&" : "?") + "token=" + auth.token;
+                })()
+              }
+            : null,
+          queue: rec.job.queue || null,
           live: rec.job.live === true,
           record: rec.job.record === true,
           ringMs: Number(rec.job.ring_ms) || 0,

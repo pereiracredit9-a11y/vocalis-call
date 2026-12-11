@@ -96,6 +96,7 @@
   let cache = { audios: [], lists: [], numbers: [], preview: null, campaigns: [], recent: [] };
   let reply = { config: {}, log: [], document: null, audios: [] };
   let previewAudio = null;
+  const callState = { minimized: false, photo: "", jobId: null, nodes: null };
 
   const LS_SETUP = "vocalis.setupDone";
   const LS_SETTINGS = "vocalis.settings";
@@ -937,6 +938,57 @@
       h("div", { class: "audio-line" }, h("div", { class: "bar" }, audioFill), jobAudio),
       btnHangup);
 
+    /* ---- tela de ligacao: o painel inteiro vira um celular ---- */
+    const callBack = h("button", { class: "call-back", type: "button", title: "Voltar ao painel" }, icon("back", 17));
+    const callName = h("strong", { class: "call-name", text: "Contato" });
+    const callPhone = h("span", { class: "call-phone", text: "" });
+    const callTimer = h("span", { class: "call-timer", text: "00:00" });
+    const callPhase = h("span", { class: "call-phase", text: "Chamando" });
+    const callCampaign = h("span", { class: "call-campaign", text: "" });
+    const callRings = h("div", { class: "call-rings", "aria-hidden": "true" }, h("i"), h("i"), h("i"));
+    const callAvatar = h("div", { class: "call-avatar", text: "WA" });
+    const callCount = h("strong", { class: "call-count", text: "" });
+    const callTotal = h("span", { class: "call-total", text: "" });
+    const callNext = h("span", { class: "call-next", text: "" });
+    const callBarFill = h("i");
+    const callAudioLabel = h("span", { class: "call-audio-label", text: "ao vivo" });
+    const callNote = h("div", { class: "call-note", text: "" });
+    const callPause = h("button", { class: "call-act", type: "button" },
+      h("span", { class: "call-act-icon", html: '<svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path d="M9 5v14M15 5v14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>' }),
+      h("span", { class: "call-act-label", text: "Pausar" }));
+    const callCancel = h("button", { class: "call-act stop", type: "button" },
+      h("span", { class: "call-act-icon", html: '<svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.4" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>' }),
+      h("span", { class: "call-act-label", text: "Cancelar" }));
+    const callHangup = h("button", { class: "call-hangup", type: "button" },
+      icon("hangup", 24), h("span", { class: "call-act-label", text: "Desligar" }));
+    const callOverlay = h("section", { class: "call", hidden: true },
+      h("div", { class: "call-head" },
+        callBack,
+        h("div", { class: "call-secure" },
+          h("span", { html: '<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2.4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.5 10V7.6a3.5 3.5 0 0 1 7 0V10" fill="none" stroke="currentColor" stroke-width="2"/></svg>' }),
+          h("span", { text: "Protegida com criptografia de ponta a ponta" })),
+        h("span", { class: "call-net" }, h("i"), h("i"), h("i"))),
+      h("div", { class: "call-id" },
+        callName,
+        callPhone,
+        h("div", { class: "call-status" }, callTimer, callPhase),
+        callCampaign),
+      h("div", { class: "call-queue" },
+        h("div", { class: "call-queue-main" },
+          callCount,
+          callTotal),
+        callNext),
+      h("div", { class: "call-face" }, callRings, callAvatar),
+      h("div", { class: "call-audio" },
+        h("div", { class: "bar" }, callBarFill),
+        callAudioLabel),
+      callNote,
+      h("div", { class: "call-actions" }, callPause, callCancel, callHangup));
+    const callPill = h("button", { class: "call-pill", type: "button", hidden: true },
+      h("span", { class: "call-pill-dot" }), h("span", { class: "call-pill-text", text: "Em ligação" }));
+
+    callState.nodes = { callOverlay, callPill };
+
     const lastLabel = h("strong", { class: "last-label", text: "" });
     const lastPhone = h("span", { class: "job-phone", text: "" });
     const lastPill = h("span", { class: "pill muted", text: "" });
@@ -960,11 +1012,16 @@
     refs.stage.append(view);
     views.home = view;
 
+    app.append(callOverlay, callPill);
+
     refs.home = {
       scoreRing, scoreGrade, todayCalls, todayAnswered, madeVal, notMadeVal,
       accName, accMail, accPlan, accLeft, btnSetup, btnLogout,
       numPhone, numMeta, numPill, numName, numDevice, idAvatar, btnId, qrImg, qrHint, qrBox, btnWa, btnPrep,
       jobCard, jobCampaign, jobPhase, recBadge, jobName, jobPhone, jobTimer, jobAudio, audioFill, btnHangup,
+      callOverlay, callPill, callBack, callName, callPhone, callTimer, callPhase, callCampaign,
+      callAvatar, callCount, callTotal, callNext, callBarFill, callAudioLabel, callNote,
+      callPause, callCancel, callHangup,
       lastCard, lastLabel, lastPhone, lastPill, lastMeta, logList, btnProbe, footVersion
     };
 
@@ -978,6 +1035,143 @@
       btnLogout.disabled = true;
       send({ type: "logout" }).then(() => refresh()).catch(() => {}).finally(() => { btnLogout.disabled = false; });
     });
+
+    callBack.addEventListener("click", () => {
+      callState.minimized = true;
+      paintCall(snap || {});
+    });
+    callPill.addEventListener("click", () => {
+      callState.minimized = false;
+      paintCall(snap || {});
+    });
+    callHangup.addEventListener("click", () => act("hangup"));
+    callPause.addEventListener("click", () => campaignCallAction("pause"));
+    callCancel.addEventListener("click", () => campaignCallAction("stop"));
+  }
+
+  async function campaignCallAction(action) {
+    const job = snap && snap.job;
+    const campaign = job && job.campaign;
+    if (!campaign || !campaign.id) return;
+    if (action === "stop" && !window.confirm(
+      "Cancelar a campanha? A fila para e a ligação em curso é encerrada. A fila volta quando você iniciar de novo.")) return;
+    const R = refs.home;
+    const button = action === "pause" ? R.callPause : R.callCancel;
+    button.disabled = true;
+    try {
+      await api("POST", "/api/app/campaigns/" + campaign.id + "/" + action, {});
+      if (action === "stop") await send({ type: "hangup" }).catch(() => null);
+      R.callNote.textContent = action === "pause"
+        ? "Campanha pausada — esta ligação segue até o fim."
+        : "Campanha cancelada. A fila volta quando você iniciar de novo.";
+      await refresh();
+    } catch (err) {
+      R.callNote.textContent = err.message || "Não foi possível concluir a ação.";
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  function cleanName(name, phone) {
+    const raw = String(name || "").trim();
+    const junk = !raw || raw.length < 2 || !/[0-9A-Za-zÀ-ÿ]/.test(raw);
+    return junk ? (phone ? fmtPhone(phone) : "Contato") : raw;
+  }
+
+  function paintCall(snapshot) {
+    const R = refs.home;
+    if (!R || !R.callOverlay) return;
+    const live = snapshot.live;
+    const job = snapshot.job;
+    const active = !!(job && (!live || live.phase !== "ended"));
+
+    if (!active) {
+      callState.minimized = false;
+      callState.photo = "";
+      callState.jobId = null;
+      R.callOverlay.hidden = true;
+      R.callPill.hidden = true;
+      return;
+    }
+
+    if (callState.jobId !== job.id) {
+      callState.jobId = job.id;
+      R.callNote.textContent = "";
+      callState.photo = "";
+    }
+
+    const contact = (live && live.contact) || job.contact || {};
+    const campaign = (live && live.campaign) || job.campaign || null;
+    const phase = (live && live.phase) || "dialing";
+    const phone = contact.phone ? fmtPhone(contact.phone) : "";
+    const liveName = String((live && live.contact && live.contact.name) || "").trim();
+    const jobName = String((job.contact && job.contact.name) || "").trim();
+    const nameSource = /[0-9A-Za-zÀ-ÿ]/.test(liveName) && liveName.length >= 2 ? liveName : jobName;
+    const name = cleanName(nameSource, contact.phone || (job.contact && job.contact.phone));
+
+    R.callName.textContent = name;
+    R.callPhone.textContent = phone;
+    R.callPhase.textContent = PHASE_LABEL[phase] || "Iniciando";
+    R.callCampaign.textContent = campaign && campaign.name ? campaign.name : "Ligação avulsa";
+    R.callOverlay.dataset.phase = phase;
+    R.callOverlay.hidden = callState.minimized;
+    R.callPill.hidden = !callState.minimized;
+
+    const queue = job.queue || null;
+    const single = !!(campaign && campaign.single_call);
+    if (single) {
+      R.callCount.textContent = "Ligação avulsa";
+      R.callTotal.textContent = "";
+    } else {
+      const position = Number(queue && queue.position) || 1;
+      const total = Number(queue && queue.total) || 0;
+      R.callCount.textContent = String(position).padStart(3, "0");
+      R.callTotal.textContent = total ? " de " + total + (total === 1 ? " contato" : " contatos") : "";
+    }
+    const next = queue && queue.next;
+    if (single) {
+      R.callNext.textContent = "Discagem única";
+    } else if (next) {
+      const nextName = cleanName(next.name, next.phone);
+      R.callNext.textContent = "PRÓXIMO: " + (next.phone ? (nextName === fmtPhone(next.phone) ? nextName : nextName + " · " + fmtPhone(next.phone)) : nextName);
+    } else {
+      R.callNext.textContent = "ÚLTIMO DA FILA";
+    }
+
+    const startedAt = (live && live.startedAt) || job.startedAt || Date.now();
+    R.callTimer.textContent = fmtElapsed(Date.now() - startedAt);
+
+    const position = Number((live && live.audioPosMs) || 0);
+    const total = Number((live && live.audioMs) || 0);
+    R.callAudioLabel.textContent = total ? fmtDuration(position) + " / " + fmtDuration(total) : "ao vivo";
+    R.callBarFill.style.width = total ? Math.min(100, (position / total) * 100) + "%" : "100%";
+
+    const photo = (job.contact && job.contact.photo) || "";
+    const photoKey = photo + "|" + initials(name, contact.phone);
+    if (callState.photo !== photoKey) {
+      callState.photo = photoKey;
+      R.callAvatar.replaceChildren();
+      R.callAvatar.classList.toggle("has-photo", !!photo);
+      if (photo) {
+        const img = h("img", { src: photo, alt: name });
+        img.addEventListener("error", () => {
+          img.remove();
+          R.callAvatar.classList.remove("has-photo");
+          R.callAvatar.textContent = initials(name, contact.phone);
+        }, { once: true });
+        R.callAvatar.append(img);
+      } else {
+        R.callAvatar.textContent = initials(name, contact.phone);
+      }
+    }
+
+    const hangupPending = !!(live && live.hangupRequested);
+    R.callHangup.disabled = hangupPending;
+    R.callHangup.querySelector(".call-act-label").textContent = hangupPending ? "Desligando…" : "Desligar";
+    const avulsa = single;
+    R.callPause.hidden = avulsa;
+    R.callCancel.hidden = avulsa;
+    R.callPill.querySelector(".call-pill-text").textContent = "Em ligação · " + fmtElapsed(Date.now() - startedAt);
   }
 
   function updateHome(snapshot) {
@@ -1051,6 +1245,8 @@
       R.btnHangup.disabled = !!(live && live.hangupRequested);
       R.btnHangup.querySelector(".btn-label").textContent = live && live.hangupRequested ? "Desligando…" : "Desligar ligação";
     }
+
+    paintCall(snapshot);
 
     const last = snapshot.last;
     R.lastCard.hidden = !last;
@@ -1762,7 +1958,12 @@
     const job = snap.job;
     if (!job || (live && live.phase === "ended")) return;
     const startedAt = (live && live.startedAt) || job.startedAt || Date.now();
-    refs.home.jobTimer.textContent = fmtElapsed(Date.now() - startedAt);
+    const elapsed = fmtElapsed(Date.now() - startedAt);
+    refs.home.jobTimer.textContent = elapsed;
+    if (refs.home.callTimer) refs.home.callTimer.textContent = elapsed;
+    if (refs.home.callPill) {
+      refs.home.callPill.querySelector(".call-pill-text").textContent = "Em ligação · " + elapsed;
+    }
   }
 
   function update(snapshot) {

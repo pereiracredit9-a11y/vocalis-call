@@ -436,7 +436,9 @@ def _candidates(user_id: int, number_ids: list[int]) -> list[dict]:
                c.interval_sec AS c_interval_sec,
                c.window_start AS c_window_start, c.window_end AS c_window_end,
                c.daily_cap AS c_daily_cap, c.record_audio AS c_record_audio,
+               c.single_call AS c_single_call,
                ct.name AS ct_name, ct.phone AS ct_phone, ct.vars AS ct_vars,
+               ct.photo_url AS ct_photo,
                a.duration_ms AS audio_duration
           FROM jobs j
           JOIN campaigns c ON c.id = j.campaign_id
@@ -523,6 +525,56 @@ def _under_cap(campaign_id: int, cap) -> bool:
     return used < limit
 
 
+def _queue_info(campaign_id: int, current_job_id: int) -> dict:
+    """Posicao da ligacao atual, quanto falta e quem e o proximo da fila."""
+    total = int(
+        (core.q1("SELECT COUNT(*) AS n FROM jobs WHERE campaign_id=?", (campaign_id,)) or {}).get("n")
+        or 0
+    )
+    queued = int(
+        (
+            core.q1(
+                "SELECT COUNT(*) AS n FROM jobs WHERE campaign_id=? AND status='queued'",
+                (campaign_id,),
+            )
+            or {}
+        ).get("n")
+        or 0
+    )
+    done = int(
+        (
+            core.q1(
+                "SELECT COUNT(*) AS n FROM jobs WHERE campaign_id=?"
+                " AND status IN ('done','skipped','failed')",
+                (campaign_id,),
+            )
+            or {}
+        ).get("n")
+        or 0
+    )
+    nxt = core.q1(
+        "SELECT ct.name AS name, ct.phone AS phone FROM jobs j"
+        " JOIN contacts ct ON ct.id = j.contact_id"
+        " WHERE j.campaign_id=? AND j.status='queued' AND j.id<>?"
+        " ORDER BY j.position, j.id LIMIT 1",
+        (campaign_id, current_job_id),
+    )
+    return {
+        "total": total,
+        "remaining": queued,
+        "position": min(total, done + 1) if total else 1,
+        "finished": done,
+        "next": (
+            {
+                "name": (nxt.get("name") or ""),
+                "phone": core.normalize_phone(nxt.get("phone") or ""),
+            }
+            if nxt
+            else None
+        ),
+    }
+
+
 @core.post(r"/api/internal/worker/claim", login=False)
 def worker_claim(ctx):
     user = _auth(ctx)
@@ -581,6 +633,7 @@ def worker_claim(ctx):
     contact = {
         "name": choice["ct_name"] or "",
         "phone": core.normalize_phone(choice["ct_phone"] or ""),
+        "photo": choice["ct_photo"] or "",
         "vars": _loads(choice["ct_vars"], {}),
     }
     job = {
@@ -596,7 +649,9 @@ def worker_claim(ctx):
             "name": choice["c_name"],
             "kind": choice["c_kind"],
             "interval_sec": int(choice["c_interval_sec"] or 0),
+            "single_call": int(choice.get("c_single_call") or 0),
         },
+        "queue": _queue_info(int(choice["c_id"]), int(choice["id"])),
         "audio": {
             "url": audio_url,
             "duration_ms": int(choice["audio_duration"] or 0),
